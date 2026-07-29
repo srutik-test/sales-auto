@@ -32,10 +32,12 @@ get a precise "what to fix" message instead of a wasted failure.
 
 Live mode never settles for just the homepage:
 
-- **Crawls up to 7 pages**, prioritized for sales value: About / Team / Leadership / Contact →
-  Services / Products / Solutions / Pricing → Customers / Clients / Case-studies / Industries →
-  Careers → Blog / News (login/cart/junk links are skipped). The report lists exactly which pages
-  were read ("📚 N pages analyzed").
+- **Crawls up to 9 pages**, prioritized for sales value — the same key-pages table used by this
+  repo's `sales-research` skill: About / Team / Leadership / Contact → Services / Products /
+  Solutions / Pricing → Customers / Clients / Case-studies / Industries → Careers → Blog / News →
+  Legal / Privacy / FAQ (login/cart/junk links are skipped). If a JS-heavy homepage exposes too
+  few links, the reader **falls back to `/sitemap.xml`** and mines the same ranked pages from
+  there. The report lists exactly which pages were read ("📚 N pages analyzed").
 - **Reads structured data, not just prose**: Schema.org **JSON-LD** (Organization name, legal
   name, founding date, employee count, address, social profiles), `og:site_name`,
   `application-name` meta tags, title-tag patterns and footer copyright lines.
@@ -102,9 +104,11 @@ presets), your "what we sell" context, a focus prompt, and a creativity slider. 
 **different brain**.
 
 **In bulk from a sheet** — `⇪ Import list`. Three ways in:
-- **⤓ Download sample file** — an Excel-ready CSV with the exact columns
-  (`company name, industry, website`) — **only `website` is mandatory**;
-- **📄 Upload file** — a `.csv` / `.tsv` / `.txt` (in Excel: *File → Save As → CSV*);
+- **⤓ Sample Excel (.xlsx)** — a real Excel workbook (generated in-browser, no dependencies) with
+  exactly the columns `company name · industry · website`; fill the `website` column and upload it
+  back. **Only `website` is mandatory** — a CSV sample is also offered for Google Sheets users;
+- **📄 Upload file** — `.xlsx` (parsed in-browser: shared strings, inline strings and
+  deflate-compressed workbooks all supported), `.csv`, `.tsv` or `.txt`;
 - or paste straight from Excel / Google Sheets.
 
 Header rows are detected automatically, every row is found and validated in a preview (skipping
@@ -117,7 +121,8 @@ you about API cost before starting.
 
 **Filter the results** — the dashboard has a filter bar:
 - 🔍 **Search** by company name or website,
-- **Grade filter** chips: All / A / B / C / D / Unscored,
+- **Status filter** chips: All / ✅ Completed / ⏳ In Progress / 🕓 Queued / ⚠ Failed / Never analyzed,
+- **Grade filter** chips: All grades / A / B / C / D / Unscored,
 - **Sort by**: Recent activity · Score (high → low) · Follow-up urgency · Name (A → Z).
 
 ## 3 · Read the report
@@ -213,9 +218,9 @@ web/
     │   ├── realAnalysis.ts      # live pipeline: sanitize LLM JSON → Insight (defensive)
     │   ├── llm/
     │   │   ├── providers.ts     # adapters: OpenAI/Claude/Gemini/Groq/Mistral/Ollama/custom
-    │   │   ├── fetchSite.ts     # fetch homepage+subpages via CORS fallbacks, extract text
+    │   │   ├── fetchSite.ts     # deep crawl (ranked subpages + sitemap fallback) & extraction
     │   │   └── analysisPrompt.ts# the anti-hallucination JSON contract
-    │   ├── fetchSite / prompts… # (see llm/)
+    │   ├── spreadsheet.ts       # dependency-free .xlsx writer (sample) & reader (uploads)
     │   ├── storage.ts           # localStorage + export/import validation + v1→v2 migration
     │   ├── merge.ts             # import-merge (dedupe by URL, cap sites)
     │   ├── bulkImport.ts        # paste-a-spreadsheet parser (CSV/TSV/prose lines)

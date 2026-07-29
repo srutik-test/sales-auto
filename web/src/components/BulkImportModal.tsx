@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DEFAULT_PROFILE, MAX_SITES, SALES_FUNCTIONS } from '../config/catalog';
-import { buildSampleCsv, parseBulkText, type BulkRow } from '../services/bulkImport';
+import { parseBulkText, type BulkRow } from '../services/bulkImport';
+import { buildSampleCsv, buildSampleXlsx, spreadsheetToText } from '../services/spreadsheet';
 import { useApp } from '../state/store';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import type { SalesFunctionKey, Site } from '../types';
@@ -47,23 +48,40 @@ export function BulkImportModal({ open, onClose, onOpenSettings }: Props) {
       toast('That file is larger than 3 MB — split it into smaller sheets, please.', 'error');
       return;
     }
-    void file.text().then((content) => {
-      setText(content);
-      setFileName(file.name);
-      setStep('paste');
-    });
+    // .xlsx is unzipped + parsed in-browser; CSV/TSV/TXT read directly.
+    spreadsheetToText(file)
+      .then((content) => {
+        setText(content);
+        setFileName(file.name);
+        setStep('paste');
+      })
+      .catch((err) => toast(err instanceof Error ? err.message : 'Could not read that file.', 'error'));
   };
 
-  const downloadSample = () => {
-    const blob = new Blob([buildSampleCsv()], { type: 'text/csv;charset=utf-8' });
+  /** Download helper — object URL + synthetic click. */
+  const downloadBlob = (blob: Blob, filename: string, hint: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sales-insights-sites-sample.csv';
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-    toast('Sample file downloaded — open it in Excel or Google Sheets. ⤓', 'success');
+    toast(hint, 'success');
   };
+
+  const downloadSampleExcel = () =>
+    downloadBlob(
+      new Blob([buildSampleXlsx()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      'sales-insights-sites-sample.xlsx',
+      'Sample Excel downloaded — fill the website column and upload it back. ⤓',
+    );
+
+  const downloadSampleCsv = () =>
+    downloadBlob(
+      new Blob([buildSampleCsv()], { type: 'text/csv;charset=utf-8' }),
+      'sales-insights-sites-sample.csv',
+      'Sample CSV downloaded. ⤓',
+    );
 
   const rows = useMemo(() => parseBulkText(text), [text]);
   const valid = rows.filter((r) => r.status === 'ok');
@@ -125,20 +143,24 @@ export function BulkImportModal({ open, onClose, onOpenSettings }: Props) {
             <>
               <div className="bulk-actions-row">
                 <p className="field-hint">
-                  <strong>Website is the only mandatory column</strong> — company name & industry are just along
-                  for the ride. Paste below, or pick a CSV/TSV file (in Excel: <em>File → Save As → CSV</em>).
+                  <strong>Website is the only mandatory column</strong> — company name &amp; industry are just
+                  along for the ride. Download the sample Excel, paste your websites into the{' '}
+                  <code>website</code> column and upload it back — or paste / drop any .xlsx / .csv / .tsv list.
                 </p>
                 <div className="bulk-actions">
-                  <button type="button" className="btn btn-ghost" onClick={downloadSample}>
-                    ⤓ Download sample file
+                  <button type="button" className="btn btn-primary" onClick={downloadSampleExcel}>
+                    ⤓ Sample Excel (.xlsx)
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={downloadSampleCsv}>
+                    ⤓ CSV instead
                   </button>
                   <button type="button" className="btn btn-ghost" onClick={() => fileInputRef.current?.click()}>
-                    📄 Upload file (.csv / .tsv / .txt)
+                    📄 Upload file (.xlsx / .csv / .tsv / .txt)
                   </button>
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
+                    accept=".xlsx,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/tab-separated-values,text/plain"
                     hidden
                     onChange={handleFile}
                   />

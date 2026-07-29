@@ -16,15 +16,25 @@ interface Props {
 }
 
 type GradeFilter = 'all' | 'A' | 'B' | 'C' | 'D' | 'unscored';
+type StatusFilter = 'all' | 'completed' | 'in-progress' | 'queued' | 'failed' | 'not-run';
 type SortKey = 'recent' | 'score' | 'name' | 'followup';
 
 const GRADE_CHIPS: { key: GradeFilter; label: string }[] = [
-  { key: 'all', label: 'All' },
+  { key: 'all', label: 'All grades' },
   { key: 'A', label: 'A' },
   { key: 'B', label: 'B' },
   { key: 'C', label: 'C' },
   { key: 'D', label: 'D' },
   { key: 'unscored', label: 'Unscored' },
+];
+
+const STATUS_CHIPS: { key: StatusFilter; label: string }[] = [
+  { key: 'all', label: 'All statuses' },
+  { key: 'completed', label: '✅ Completed' },
+  { key: 'in-progress', label: '⏳ In Progress' },
+  { key: 'queued', label: '🕓 Queued' },
+  { key: 'failed', label: '⚠ Failed' },
+  { key: 'not-run', label: 'Never analyzed' },
 ];
 
 /** View 1 · the dashboard grid: one card per site + add/import/run actions. */
@@ -34,11 +44,19 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sort, setSort] = useState<SortKey>('recent');
 
+  /** Latest completed run's grade — 'unscored' if no run completed yet. */
   const gradeOf = (site: Site): string => {
     const run = runs[site.id]?.find((r) => r.status === 'completed' && r.insight);
     return run?.insight?.grade ?? 'unscored';
+  };
+
+  /** Newest run's status — 'not-run' when the site was never analyzed. */
+  const statusOf = (site: Site): StatusFilter => {
+    const top = runs[site.id]?.[0];
+    return top ? top.status : 'not-run';
   };
 
   const filtered = useMemo(() => {
@@ -46,6 +64,7 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
     let list = sites;
     if (q) list = list.filter((s) => s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q));
     if (gradeFilter !== 'all') list = list.filter((s) => gradeOf(s) === gradeFilter);
+    if (statusFilter !== 'all') list = list.filter((s) => statusOf(s) === statusFilter);
     const followRank = (s: Site): number => {
       const fu = runs[s.id]?.find((r) => r.status === 'completed')?.insight?.followUp;
       const rank = fu?.state === 'overdue' ? 0 : fu?.state === 'due-today' ? 1 : 2;
@@ -74,7 +93,7 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
     });
     return sorted;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sites, runs, query, gradeFilter, sort]);
+  }, [sites, runs, query, gradeFilter, statusFilter, sort]);
 
   const idleCount = sites.filter((s) => !isBusy(s.id)).length;
 
@@ -167,7 +186,7 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
         </div>
       </div>
 
-      {/* Filter bar: search + grade filter + sort */}
+      {/* Filter bar: search + grade filter + status filter + sort */}
       <div className="filter-bar" role="region" aria-label="Filter and sort sites">
         <input
           type="search"
@@ -177,6 +196,19 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
           onChange={(e) => setQuery(e.target.value)}
           aria-label="Search sites by name or address"
         />
+        <div className="chip-row" role="group" aria-label="Filter by status">
+          {STATUS_CHIPS.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              className={`filter-chip ${statusFilter === chip.key ? 'is-active' : ''}`}
+              onClick={() => setStatusFilter(chip.key)}
+              aria-pressed={statusFilter === chip.key}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
         <div className="chip-row" role="group" aria-label="Filter by grade">
           {GRADE_CHIPS.map((chip) => (
             <button
@@ -216,6 +248,7 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
             onClick={() => {
               setQuery('');
               setGradeFilter('all');
+              setStatusFilter('all');
             }}
           >
             Clear filters

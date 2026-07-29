@@ -4,9 +4,14 @@ import type { SiteContent } from '../../types';
  * Website content extraction — the factual grounding for live analyses.
  *
  * This is the app's "sight": it does much more than read the homepage.
+ * The crawl plan follows this repository's `sales-research` skill — its key
+ * pages table (Home, About, Team, Pricing, Blog, Careers, Customers, Press,
+ * Legal) is mirrored in RANK_RULES below.
  *   • Crawls up to MAX_SUBPAGES extra pages, PRIORITIZED for sales value:
  *     About/Team/Leadership/Contact → Services/Products/Pricing →
- *     Customers/Case-studies/Industries → Careers → Blog/News.
+ *     Customers/Case-studies/Industries → Careers → Blog/News → Legal/FAQ.
+ *   • If the navigation exposes too few valuable links (JS-heavy menus),
+ *     it falls back to /sitemap.xml and picks the same ranked pages from it.
  *   • Parses Schema.org JSON-LD (Organization name, founding, size, address,
  *     social profiles) and meta tags (og:site_name, application-name).
  *   • Detects the company name deterministically and scrapes contact hints
@@ -16,10 +21,10 @@ import type { SiteContent } from '../../types';
  * for statically-hosted builds). See vite.config.ts for the relay + SSRF guard.
  */
 
-const MAX_CHARS_TOTAL = 24_000;
+const MAX_CHARS_TOTAL = 28_000;
 const MAX_CHARS_HOMEPAGE = 9_000;
-const MAX_CHARS_SUBPAGE = 5_000;
-const MAX_SUBPAGES = 6;
+const MAX_CHARS_SUBPAGE = 4_500;
+const MAX_SUBPAGES = 8;
 
 export class FetchSiteError extends Error {}
 
@@ -27,11 +32,23 @@ export async function fetchSiteContent(url: string): Promise<SiteContent> {
   const homepage = await fetchTextWithFallback(url);
   const extracted = extractFromHtml(homepage, url);
 
+  // JS-heavy sites often hide their links from static HTML. When the homepage
+  // yields too few ranked candidates, mine /sitemap.xml for the same pages.
+  let candidates = extracted.candidateSubpages;
+  if (candidates.length < 3) {
+    try {
+      const origin = new URL(url).origin;
+      candidates = [...candidates, ...(await sitemapCandidates(origin, new Set(candidates)))];
+    } catch {
+      /* no sitemap or unreadable — link-based candidates are enough */
+    }
+  }
+
   const subpages: { url: string; chars: number }[] = [{ url, chars: extracted.text.length }];
   const chunks: string[] = [pageBlock(url, extracted)];
 
   let budget = MAX_CHARS_TOTAL - extracted.text.length;
-  for (const link of extracted.candidateSubpages.slice(0, MAX_SUBPAGES)) {
+  for (const link of candidates.slice(0, MAX_SUBPAGES)) {
     if (budget <= 800) break;
     try {
       const html = await fetchTextWithFallback(link);
@@ -166,12 +183,14 @@ function extractFromHtml(html: string, pageUrl: string): Extracted {
 
 // ── Subpage ranking (pure, exported for tests) ──────────────────────────────
 
+// Mirrors the "key pages" table in this repo's sales-research skill.
 const RANK_RULES: { pattern: RegExp; score: number }[] = [
-  { pattern: /about|team|leadership|management|company|contact|who-we-are|our-story/i, score: 100 },
-  { pattern: /services|products?|solutions?|platform|pricing|features?|what-we-do|offerings?/i, score: 85 },
+  { pattern: /about|team|leadership|management|company|contact|who-we-are|our-story|people/i, score: 100 },
+  { pattern: /services|products?|solutions?|platform|pricing|plans|features?|what-we-do|offerings?/i, score: 85 },
   { pattern: /customers?|clients?|case-stud|testimonial|portfolio|industries|partners|success/i, score: 70 },
-  { pattern: /careers?|jobs|join-us|hiring|work-with/i, score: 55 },
-  { pattern: /blog|news|insights?|resources?|press|articles|events/i, score: 40 },
+  { pattern: /careers?|jobs|join-us|hiring|work-with|open-positions/i, score: 55 },
+  { pattern: /blog|news|insights?|resources?|press|articles|events|newsroom/i, score: 40 },
+  { pattern: /privacy|terms|legal|imprint|impressum|faq|security|compliance/i, score: 35 },
 ];
 
 /** Higher = more valuable for a sales analysis; 0 = skip the page. */
@@ -182,6 +201,52 @@ export function scoreSubpage(pathname: string, anchorText: string): number {
     if (rule.pattern.test(hay)) return rule.score;
   }
   return 0;
+}
+
+/**
+ * Sitemap fallback — used when the homepage's HTML exposes few ranked links
+ * (JS-rendered menus). Reads /sitemap.xml and returns the same kind of
+ * ranked candidates, best first. Pure parsing is regex-based: a sitemap is
+ * machine-generated, so no full XML parser is needed.
+ */
+export function sitemapCandidates(origin: string, already: Set<string>, sitemapXml: string): string[];
+export async function sitemapCandidates(origin: string, already: Set<string>): Promise<string[]>;
+export function sitemapCandidates(
+  origin: string,
+  already: Set<string>,
+  sitemapXml?: string,
+): string[] | Promise<string[]> {
+  const pick = (xml: string): string[] => {
+    const scored = new Map<string, number>();
+    for (const m of xml.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)) {
+      try {
+        const loc = new URL(
+          m[1].trim().replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'),
+        );
+        if (loc.origin !== origin) continue;
+        const clean = `${loc.origin}${loc.pathname}`.replace(/\/+$/, '');
+        if (clean === origin || already.has(clean) || scored.has(clean)) continue;
+        const score = scoreSubpage(loc.pathname, '');
+        if (score > 0) scored.set(clean, score);
+      } catch {
+        /* a malformed <loc> is not worth stopping for */
+      }
+    }
+    return [...scored.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([link]) => link)
+      .slice(0, MAX_SUBPAGES);
+  };
+
+  if (sitemapXml !== undefined) return pick(sitemapXml); // sync/test path
+  return (async () => {
+    try {
+      const xml = await fetchTextWithFallback(`${origin}/sitemap.xml`, (body) => body.includes('<loc>'));
+      return pick(xml);
+    } catch {
+      return []; // no sitemap (or an HTML 404 page) — fine, links already tried
+    }
+  })();
 }
 
 // ── Company-name detection helpers ──────────────────────────────────────────
@@ -295,7 +360,10 @@ const RAW_PROXIES = [
 // null = unknown yet, true/false = learned for this page-load
 let relayAvailable: boolean | null = null;
 
-async function fetchTextWithFallback(url: string): Promise<string> {
+async function fetchTextWithFallback(
+  url: string,
+  accept: (body: string) => boolean = looksLikeHtml,
+): Promise<string> {
   // 1) Built-in local relay (present when served by `npm start` / `npm run preview`)
   if (relayAvailable !== false) {
     try {
@@ -308,10 +376,10 @@ async function fetchTextWithFallback(url: string): Promise<string> {
       } else {
         relayAvailable = true;
         const data = (await res.json()) as { html?: string; error?: string };
-        if (res.ok && data.html && looksLikeHtml(data.html)) return data.html;
+        if (res.ok && data.html && accept(data.html)) return data.html;
         // The relay IS the definitive fetcher — its error is the real answer
         // (DNS failure, target HTTP error, timeout), proxies won't do better.
-        throw new FetchSiteError(data.error ?? 'The relay could not read the website.');
+        throw new FetchSiteError(data.error ?? `The relay could not read ${hostnameOf(url)}.`);
       }
     } catch (err) {
       if (err instanceof FetchSiteError) throw err;
@@ -323,8 +391,8 @@ async function fetchTextWithFallback(url: string): Promise<string> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     if (res.ok) {
-      const html = await res.text();
-      if (looksLikeHtml(html)) return html;
+      const body = await res.text();
+      if (accept(body)) return body;
     }
   } catch {
     /* expected for most sites; fall through */
@@ -339,12 +407,12 @@ async function fetchTextWithFallback(url: string): Promise<string> {
         errors.push(`relay returned HTTP ${res.status}`);
         continue;
       }
-      const html = await res.text();
-      if (!looksLikeHtml(html)) {
-        errors.push('relay returned no HTML');
+      const body = await res.text();
+      if (!accept(body)) {
+        errors.push('relay returned no usable content');
         continue;
       }
-      return html;
+      return body;
     } catch (err) {
       errors.push(err instanceof Error ? err.message : String(err));
     }
@@ -358,4 +426,12 @@ async function fetchTextWithFallback(url: string): Promise<string> {
 function looksLikeHtml(text: string): boolean {
   const probe = text.slice(0, 2000).toLowerCase();
   return probe.includes('<html') || probe.includes('<!doctype') || probe.includes('<body') || probe.includes('<title');
+}
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
 }

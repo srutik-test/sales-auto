@@ -60,20 +60,6 @@ function splitCells(line: string): string[] {
   return token ? [token, line.replace(token, '').trim()] : [line];
 }
 
-// ── Sample file ─────────────────────────────────────────────────────────────
-
-const SAMPLE_ROWS: [string, string, string][] = [
-  ['Aspire Softserv', 'Software Development', 'https://aspiresoftserv.com'],
-  ['Acme Analytics', 'Data & AI', 'https://acme-analytics.com'],
-  ['Globex Manufacturing', 'Manufacturing & Logistics', 'globex-industries.io'],
-  ['Initech Health', 'HealthTech', 'initech-health.co'],
-];
-
-/**
- * An Excel-ready CSV sample: UTF-8 BOM so Excel opens it correctly, with the
- * three columns UI users expect. Only `website` is mandatory for import.
- */
-export function buildSampleCsv(): string {
-  const lines = ['company name,industry,website', ...SAMPLE_ROWS.map((r) => r.join(','))];
-  return '﻿' + lines.join('\r\n');
-}
+// Sample files (Excel .xlsx + CSV) live in ./spreadsheet — re-exported here so
+// existing imports keep working.
+export { buildSampleCsv, buildSampleXlsx } from './spreadsheet';
