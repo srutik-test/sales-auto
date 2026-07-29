@@ -18,18 +18,17 @@ export interface BulkRow {
   problem?: string; // shown in the preview table
 }
 
-const HEADER_WORDS = /^(name|company|firm|organization|website|url|domain|site|link)s?$/i;
-
 export function parseBulkText(text: string): BulkRow[] {
   const lines = text
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .map((l) => l.trim().replace(/^﻿/, '')) // tolerate a UTF-8 BOM from Excel
     .filter((l) => l.length > 0);
 
-  // Skip a leading header row if it only contains known header words + separators.
+  // Header rule: if the first line contains NO valid web address anywhere,
+  // it's a header row (e.g. "company name,industry,website") — skip it.
   if (lines.length > 0) {
-    const firstCells = splitCells(lines[0]).map((c) => c.replace(/["']/g, '').trim());
-    if (firstCells.length > 0 && firstCells.every((c) => c === '' || HEADER_WORDS.test(c))) {
+    const firstCells = splitCells(lines[0]);
+    if (!firstCells.some((c) => normalizeUrl(c.replace(/["']/g, '').trim()) !== null)) {
       lines.shift();
     }
   }
@@ -59,4 +58,22 @@ function splitCells(line: string): string[] {
   // Single column, or "acme.com note text"? Only take the URL-shaped token.
   const token = line.split(/\s+/).find((t) => normalizeUrl(t) !== null);
   return token ? [token, line.replace(token, '').trim()] : [line];
+}
+
+// ── Sample file ─────────────────────────────────────────────────────────────
+
+const SAMPLE_ROWS: [string, string, string][] = [
+  ['Aspire Softserv', 'Software Development', 'https://aspiresoftserv.com'],
+  ['Acme Analytics', 'Data & AI', 'https://acme-analytics.com'],
+  ['Globex Manufacturing', 'Manufacturing & Logistics', 'globex-industries.io'],
+  ['Initech Health', 'HealthTech', 'initech-health.co'],
+];
+
+/**
+ * An Excel-ready CSV sample: UTF-8 BOM so Excel opens it correctly, with the
+ * three columns UI users expect. Only `website` is mandatory for import.
+ */
+export function buildSampleCsv(): string {
+  const lines = ['company name,industry,website', ...SAMPLE_ROWS.map((r) => r.join(','))];
+  return '﻿' + lines.join('\r\n');
 }

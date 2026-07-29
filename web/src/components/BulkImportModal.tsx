@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DEFAULT_PROFILE, MAX_SITES, SALES_FUNCTIONS } from '../config/catalog';
-import { parseBulkText, type BulkRow } from '../services/bulkImport';
+import { buildSampleCsv, parseBulkText, type BulkRow } from '../services/bulkImport';
 import { useApp } from '../state/store';
 import { useDialogA11y } from '../hooks/useDialogA11y';
 import type { SalesFunctionKey, Site } from '../types';
@@ -30,10 +30,40 @@ export function BulkImportModal({ open, onClose, onOpenSettings }: Props) {
 
   const [step, setStep] = useState<Step>('paste');
   const [text, setText] = useState('');
+  const [fileName, setFileName] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [functions, setFunctions] = useState<SalesFunctionKey[]>(SALES_FUNCTIONS.map((f) => f.key));
   const [profile, setProfile] = useState({ ...DEFAULT_PROFILE });
   const [runNow, setRunNow] = useState(true);
   useDialogA11y(open, handleClose);
+
+  const MAX_FILE_BYTES = 3 * 1024 * 1024;
+
+  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      toast('That file is larger than 3 MB — split it into smaller sheets, please.', 'error');
+      return;
+    }
+    void file.text().then((content) => {
+      setText(content);
+      setFileName(file.name);
+      setStep('paste');
+    });
+  };
+
+  const downloadSample = () => {
+    const blob = new Blob([buildSampleCsv()], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sales-insights-sites-sample.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+    toast('Sample file downloaded — open it in Excel or Google Sheets. ⤓', 'success');
+  };
 
   const rows = useMemo(() => parseBulkText(text), [text]);
   const valid = rows.filter((r) => r.status === 'ok');
@@ -47,6 +77,7 @@ export function BulkImportModal({ open, onClose, onOpenSettings }: Props) {
   function handleClose() {
     setStep('paste');
     setText('');
+    setFileName(null);
     onClose();
   }
 
@@ -92,16 +123,44 @@ export function BulkImportModal({ open, onClose, onOpenSettings }: Props) {
         <div className="modal-body">
           {step === 'paste' && (
             <>
-              <p className="field-hint">
-                Copy a column (or whole table) from Excel / Google Sheets / a CSV and paste it below — we'll find
-                the websites and company names automatically. Duplicates and already-tracked sites are skipped.
-              </p>
+              <div className="bulk-actions-row">
+                <p className="field-hint">
+                  <strong>Website is the only mandatory column</strong> — company name & industry are just along
+                  for the ride. Paste below, or pick a CSV/TSV file (in Excel: <em>File → Save As → CSV</em>).
+                </p>
+                <div className="bulk-actions">
+                  <button type="button" className="btn btn-ghost" onClick={downloadSample}>
+                    ⤓ Download sample file
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => fileInputRef.current?.click()}>
+                    📄 Upload file (.csv / .tsv / .txt)
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
+                    hidden
+                    onChange={handleFile}
+                  />
+                </div>
+              </div>
+              {fileName && (
+                <p className="file-chip" role="note">
+                  📄 {fileName} loaded — preview below.{' '}
+                  <button type="button" className="link-btn" onClick={() => { setText(''); setFileName(null); }}>
+                    clear
+                  </button>
+                </p>
+              )}
               <textarea
                 className="bulk-paste"
                 rows={8}
-                placeholder={'Acme, acme.com\nGlobex<TAB>globex.io\nhttps://initech.co'}
+                placeholder={'or paste here…\nAcme, acme.com\nGlobex<TAB>globex.io\nhttps://initech.co'}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setFileName(null);
+                }}
                 aria-label="Paste websites here"
               />
               {rows.length > 0 && (

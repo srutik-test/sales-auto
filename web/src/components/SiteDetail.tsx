@@ -3,7 +3,7 @@ import { providerById } from '../config/catalog';
 import { buildReportMarkdown } from '../services/reportMarkdown';
 import { useApp } from '../state/store';
 import type { Run } from '../types';
-import { fmtDateTime, fmtDuration, fmtTime } from '../utils/format';
+import { fmtDateTime, fmtDuration, fmtTime, relativeDay } from '../utils/format';
 import { hostnameFrom } from '../utils/url';
 import { InfoTip } from './InfoTip';
 import { ProgressBar } from './ProgressBar';
@@ -23,6 +23,7 @@ export function SiteDetail({ siteId, onBack, onOpenSettings }: Props) {
   const { sites, runs, queueRun, isBusy, deleteSite } = useApp();
   const toast = useToast();
   const [editOpen, setEditOpen] = useState(false);
+  const [viewedRunId, setViewedRunId] = useState<string | null>(null);
 
   const site = sites.find((s) => s.id === siteId);
   if (!site) {
@@ -37,7 +38,8 @@ export function SiteDetail({ siteId, onBack, onOpenSettings }: Props) {
   }
 
   const history = runs[site.id] ?? [];
-  const run = history[0] ?? null;
+  const viewedRun = viewedRunId ? history.find((h) => h.id === viewedRunId) ?? null : null;
+  const run = viewedRun ?? history[0] ?? null; // pipeline + report show THIS run
   const busy = isBusy(site.id);
   const provider = providerById(site.llmProfile.provider);
   const isLive = site.llmProfile.provider !== 'demo';
@@ -81,7 +83,7 @@ export function SiteDetail({ siteId, onBack, onOpenSettings }: Props) {
         </div>
         <div className="detail-actions">
           <button type="button" className="btn btn-primary" onClick={() => queueRun(site)} disabled={busy}>
-            {busy ? 'Analyzing…' : run ? '↻ Re-run Insights' : '▶ Run Insights'}
+            {busy ? 'Analyzing…' : history.length > 0 ? '↻ Re-run Insights' : '▶ Run Insights'}
           </button>
           {run?.status === 'completed' && run.insight && (
             <button type="button" className="btn btn-ghost" onClick={copyMarkdown}>
@@ -111,6 +113,17 @@ export function SiteDetail({ siteId, onBack, onOpenSettings }: Props) {
         </div>
         <p className="profile-card-prompt">“{site.llmProfile.prompt}”</p>
       </div>
+
+      {/* Banner shown while inspecting a historical run */}
+      {viewedRun && (
+        <div className="viewing-banner" role="note">
+          📜 Viewing the run from <strong>{fmtDateTime(viewedRun.completedAt ?? viewedRun.queuedAt)}</strong>
+          {viewedRun.insight?.score !== undefined && <> · Score {viewedRun.insight.score}</>}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setViewedRunId(null)}>
+            ← Back to latest run
+          </button>
+        </div>
+      )}
 
       {!run && (
         <div className="detail-empty">
@@ -210,23 +223,102 @@ export function SiteDetail({ siteId, onBack, onOpenSettings }: Props) {
         </>
       )}
 
-      {/* ── Run history ───────────────────────────────────────────────── */}
+      {/* ── Run history: outcome + log for every past run ─────────────── */}
       {history.length > 1 && (
-        <details className="history">
-          <summary>
-            Run history <span className="count-badge">{history.length}</span>
-          </summary>
-          <ol>
-            {history.map((h: Run) => (
-              <li key={h.id}>
-                <StatusBadge status={h.status} />
-                <span className="history-date">{fmtDateTime(h.completedAt ?? h.queuedAt)}</span>
-                <span className="pill">{h.mode === 'live' ? '🌐 live' : '✨ demo'}</span>
-                {h.insight?.score !== undefined && <span className="pill">Score {h.insight.score}</span>}
-              </li>
-            ))}
+        <div className="history panel">
+          <h3>
+            Run history <span className="count-badge">{history.length}</span>{' '}
+            <InfoTip label="Run history">
+              Every run with its outcome and step log. Open an entry to inspect it, or view its full report in
+              place above.
+            </InfoTip>
+          </h3>
+          <ol className="history-list">
+            {history.map((h: Run) => {
+              const ins = h.insight;
+              const outcomeCounts = ins
+                ? [
+                    ins.decisionMakers?.length ? `${ins.decisionMakers.length} decision makers` : null,
+                    ins.competitors.length ? `${ins.competitors.length} competitors` : null,
+                    ins.buyingSignals?.length ? `${ins.buyingSignals.length} signals` : null,
+                  ].filter(Boolean)
+                : [];
+              const isViewed = viewedRun?.id === h.id;
+              const isLatest = history[0]?.id === h.id;
+              return (
+                <li key={h.id}>
+                  <details className={`history-entry ${isViewed ? 'is-viewed' : ''}`} open={isViewed}>
+                    <summary>
+                      <StatusBadge status={h.status} />
+                      <span className="history-date">
+                        {fmtDateTime(h.completedAt ?? h.queuedAt)}
+                        {isLatest && <span className="pill pill-ok">latest</span>}
+                      </span>
+                      <span className="pill">{h.mode === 'live' ? '🌐 live' : '✨ demo'}</span>
+                      {ins?.score !== undefined && (
+                        <span className="pill">
+                          Score {ins.score} · {ins.grade}
+                        </span>
+                      )}
+                      {ins?.followUp?.dueDate && <span className={`chip chip-${ins.followUp.state}`}>{relativeDay(ins.followUp.dueDate)}</span>}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm history-view-btn"
+                        disabled={!ins}
+                        title={ins ? 'Load this run’s full report above' : 'This run produced no report'}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setViewedRunId(h.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                      >
+                        📄 View report
+                      </button>
+                    </summary>
+
+                    {/* Outcome summary */}
+                    {ins ? (
+                      <div className="history-outcome">
+                        {ins.confidence && <span className={`pill confidence-${ins.confidence}`}>Confidence: {ins.confidence}</span>}
+                        {outcomeCounts.map((c) => (
+                          <span key={c} className="pill">
+                            {c}
+                          </span>
+                        ))}
+                        {ins.unverified && ins.unverified.length > 0 && (
+                          <span className="pill pill-warn">⚠ {ins.unverified.length} unverified fields</span>
+                        )}
+                        {(ins.summary || ins.executiveSummary) && (
+                          <p className="history-verdict">{ins.summary ?? ins.executiveSummary}</p>
+                        )}
+                      </div>
+                    ) : h.status === 'failed' ? (
+                      <p className="history-verdict test-error">✕ {h.error ?? 'Run failed.'}</p>
+                    ) : (
+                      <p className="history-verdict">This run did not complete — no outcome recorded.</p>
+                    )}
+
+                    {/* Step log */}
+                    <ul className="run-log">
+                      {h.steps.map((s) => (
+                        <li key={s.key}>
+                          <span className="run-log-time">
+                            {s.startedAt && s.completedAt
+                              ? `${fmtTime(s.startedAt)} → ${fmtTime(s.completedAt)} (${fmtDuration(s.startedAt, s.completedAt)})`
+                              : '—'}
+                          </span>
+                          <span className="run-log-name">
+                            {s.status === 'completed' ? '✓' : s.status} {s.label}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </li>
+              );
+            })}
           </ol>
-        </details>
+        </div>
       )}
 
       <SiteModal open={editOpen} onClose={() => setEditOpen(false)} editing={site} onOpenSettings={onOpenSettings} />

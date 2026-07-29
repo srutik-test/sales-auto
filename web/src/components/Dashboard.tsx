@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { MAX_SITES } from '../config/catalog';
 import { useApp } from '../state/store';
 import { sampleSites } from '../services/samples';
+import type { Site } from '../types';
 import { BulkImportModal } from './BulkImportModal';
 import { useToast } from './Toasts';
 import { EmptyState } from './EmptyState';
@@ -14,18 +15,66 @@ interface Props {
   onOpenSettings(): void;
 }
 
+type GradeFilter = 'all' | 'A' | 'B' | 'C' | 'D' | 'unscored';
+type SortKey = 'recent' | 'score' | 'name' | 'followup';
+
+const GRADE_CHIPS: { key: GradeFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'A', label: 'A' },
+  { key: 'B', label: 'B' },
+  { key: 'C', label: 'C' },
+  { key: 'D', label: 'D' },
+  { key: 'unscored', label: 'Unscored' },
+];
+
 /** View 1 · the dashboard grid: one card per site + add/import/run actions. */
 export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
-  const { sites, latestRun, isBusy, queueRun, deleteSite, addSite } = useApp();
+  const { sites, runs, latestRun, isBusy, queueRun, deleteSite, addSite } = useApp();
   const toast = useToast();
   const [bulkOpen, setBulkOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
+  const [sort, setSort] = useState<SortKey>('recent');
+
+  const gradeOf = (site: Site): string => {
+    const run = runs[site.id]?.find((r) => r.status === 'completed' && r.insight);
+    return run?.insight?.grade ?? 'unscored';
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return sites;
-    return sites.filter((s) => s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q));
-  }, [sites, query]);
+    let list = sites;
+    if (q) list = list.filter((s) => s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q));
+    if (gradeFilter !== 'all') list = list.filter((s) => gradeOf(s) === gradeFilter);
+    const followRank = (s: Site): number => {
+      const fu = runs[s.id]?.find((r) => r.status === 'completed')?.insight?.followUp;
+      const rank = fu?.state === 'overdue' ? 0 : fu?.state === 'due-today' ? 1 : 2;
+      const when = fu?.dueDate ?? '9999';
+      return rank * 10_000_000_000 + Date.parse(when);
+    };
+    const lastActivity = (s: Site): number => {
+      const top = runs[s.id]?.[0];
+      return Date.parse(top?.completedAt ?? top?.queuedAt ?? s.createdAt) || 0;
+    };
+    const sorted = [...list].sort((a, b) => {
+      switch (sort) {
+        case 'score': {
+          const sa = runs[a.id]?.find((r) => r.status === 'completed')?.insight?.score ?? -1;
+          const sb = runs[b.id]?.find((r) => r.status === 'completed')?.insight?.score ?? -1;
+          if (sb !== sa) return sb - sa;
+          return lastActivity(b) - lastActivity(a);
+        }
+        case 'name':
+          return a.name.localeCompare(b.name);
+        case 'followup':
+          return followRank(a) - followRank(b);
+        default:
+          return lastActivity(b) - lastActivity(a);
+      }
+    });
+    return sorted;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sites, runs, query, gradeFilter, sort]);
 
   const idleCount = sites.filter((s) => !isBusy(s.id)).length;
 
@@ -93,16 +142,6 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
           </InfoTip>
         </div>
         <div className="toolbar-actions">
-          {sites.length > 5 && (
-            <input
-              type="search"
-              className="search-input"
-              placeholder="Filter sites…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Filter sites by name or address"
-            />
-          )}
           <button
             type="button"
             className="btn btn-ghost"
@@ -128,6 +167,40 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
         </div>
       </div>
 
+      {/* Filter bar: search + grade filter + sort */}
+      <div className="filter-bar" role="region" aria-label="Filter and sort sites">
+        <input
+          type="search"
+          className="search-input"
+          placeholder="🔍 Search name or website…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search sites by name or address"
+        />
+        <div className="chip-row" role="group" aria-label="Filter by grade">
+          {GRADE_CHIPS.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              className={`filter-chip ${gradeFilter === chip.key ? 'is-active' : ''} ${chip.key !== 'all' && chip.key !== 'unscored' ? `grade-${chip.key}` : ''}`}
+              onClick={() => setGradeFilter(chip.key)}
+              aria-pressed={gradeFilter === chip.key}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+        <label className="sort-label">
+          Sort by{' '}
+          <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort sites by">
+            <option value="recent">Recent activity</option>
+            <option value="score">Score (high → low)</option>
+            <option value="followup">Follow-up urgency</option>
+            <option value="name">Name (A → Z)</option>
+          </select>
+        </label>
+      </div>
+
       {sites.length >= MAX_SITES && (
         <p className="limit-note" role="note">
           You've reached the {MAX_SITES}-site limit. Remove a site to add a new one.
@@ -135,7 +208,19 @@ export function Dashboard({ onOpenSite, onAddSite, onOpenSettings }: Props) {
       )}
 
       {filtered.length === 0 ? (
-        <p className="detail-empty">No sites match “{query}”.</p>
+        <p className="detail-empty">
+          No sites match the current filters.{' '}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              setQuery('');
+              setGradeFilter('all');
+            }}
+          >
+            Clear filters
+          </button>
+        </p>
       ) : (
         <div className="card-grid">
           {filtered.map((site) => (

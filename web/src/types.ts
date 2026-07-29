@@ -184,6 +184,10 @@ export interface Insight {
   unverified?: string[];
   /** Where the analysis came from ("simulated demo" or "N chars from M pages"). */
   evidenceNote?: string;
+  /** Deterministic contact hints scraped from the site (emails, phones, socials). */
+  contactHints?: string[];
+  /** Pages that were actually read for this analysis. */
+  analyzedPages?: { url: string; chars: number }[];
 }
 
 export interface Run {
@@ -210,11 +214,17 @@ export interface ExportBundle {
   runs: Record<string, Run[]>;
 }
 
-/** Website text extracted before a live analysis (fetchSite service). */
+/** Website text + deterministic facts extracted before a live analysis. */
 export interface SiteContent {
   finalUrl: string;
   title: string;
   description: string;
+  /** Best-effort company name from structured metadata (not LLM). */
+  companyName: string | null;
+  /** Trustworthy facts from Schema.org JSON-LD / meta tags. */
+  facts: string[];
+  /** Emails, phones, social profiles found as links on the site. */
+  contactHints: string[];
   /** Combined, truncated plain text from homepage + key subpages. */
   text: string;
   pagesFetched: { url: string; chars: number }[];

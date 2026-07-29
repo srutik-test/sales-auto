@@ -28,6 +28,25 @@ cookies, and it binds to localhost only. API keys are additionally **pre-flight 
 every run: a live analysis won't even start until the provider has a valid key/endpoint/model — you
 get a precise "what to fix" message instead of a wasted failure.
 
+### How deep the reader digs
+
+Live mode never settles for just the homepage:
+
+- **Crawls up to 7 pages**, prioritized for sales value: About / Team / Leadership / Contact →
+  Services / Products / Solutions / Pricing → Customers / Clients / Case-studies / Industries →
+  Careers → Blog / News (login/cart/junk links are skipped). The report lists exactly which pages
+  were read ("📚 N pages analyzed").
+- **Reads structured data, not just prose**: Schema.org **JSON-LD** (Organization name, legal
+  name, founding date, employee count, address, social profiles), `og:site_name`,
+  `application-name` meta tags, title-tag patterns and footer copyright lines.
+- **Finds the company name itself** — and if your site still has its auto-derived name, it adopts
+  the website's real name automatically (your manually chosen names are never overwritten).
+- **Scrapes contact hints deterministically** — emails (`mailto:`), phones (`tel:`) and social
+  profiles — shown in their own panel and fed to the model as trusted facts.
+
+All of these deterministic facts are passed to the model under an *"EXTRACTED FACTS — prefer these
+over inference"* banner, on top of the strict grounding rules below.
+
 ---
 
 ## Quick start (2 commands)
@@ -82,14 +101,24 @@ choose this site's **LLM Profile**: provider + model (with per-provider suggesti
 presets), your "what we sell" context, a focus prompt, and a creativity slider. Each site can use a
 **different brain**.
 
-**In bulk from a sheet** — `⇪ Import list`: copy a column (or whole table) from Excel / Google
-Sheets / a CSV and paste it in. The app finds the websites and company names automatically, shows a
-preview (skipping duplicates, already-tracked and invalid rows), and then asks **how you want to
-proceed**: which sales functions and which shared LLM Profile to apply to all of them, run now or
-later. Analyses then **process in parallel** (a few at a time; the rest show as Queued).
+**In bulk from a sheet** — `⇪ Import list`. Three ways in:
+- **⤓ Download sample file** — an Excel-ready CSV with the exact columns
+  (`company name, industry, website`) — **only `website` is mandatory**;
+- **📄 Upload file** — a `.csv` / `.tsv` / `.txt` (in Excel: *File → Save As → CSV*);
+- or paste straight from Excel / Google Sheets.
+
+Header rows are detected automatically, every row is found and validated in a preview (skipping
+duplicates, already-tracked and invalid rows), and then you're asked **how you want to proceed**:
+which sales functions (all ON by default) and which shared LLM Profile to apply, run now or later.
+Analyses then **process in parallel** (3 at a time; the rest show as Queued).
 
 **Run everything** — `▶ Run all` queues a fresh analysis for every idle site. Live-mode runs warn
-you about API cost before starting. A filter box appears automatically once you have several sites.
+you about API cost before starting.
+
+**Filter the results** — the dashboard has a filter bar:
+- 🔍 **Search** by company name or website,
+- **Grade filter** chips: All / A / B / C / D / Unscored,
+- **Sort by**: Recent activity · Score (high → low) · Follow-up urgency · Name (A → Z).
 
 ## 3 · Read the report
 
@@ -111,6 +140,11 @@ report — the same structure as the CLI's `/sales prospect`:
 `⧉ Copy report (Markdown)` exports the whole report in the classic Markdown format, ready to paste
 into docs/CRM. JSON **Export/Import** in the header carries everything (except API keys) between
 browsers/machines, merging by web address.
+
+**Run history that tells the story** — every entry expands to show its **outcome** (score, grade,
+confidence, section counts like "4 decision makers · 3 competitors", the one-line verdict, any
+unverified-field warnings) and its **step log** (per-step timestamps and durations). **📄 View
+report** loads any past run's full report in place, with a banner to hop back to the latest run.
 
 ## Accuracy & anti-hallucination (the honest version)
 

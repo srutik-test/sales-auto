@@ -77,6 +77,12 @@ export function buildUserPrompt(
   }
   schema.push('  "actionPlan": { "immediate": string[] (3-4), "shortTerm": string[] (3-4), "longTerm": string[] (2-3) }', '}');
 
+  const extractedFacts = [
+    content.companyName ? `Detected company name: ${content.companyName}` : '',
+    ...content.facts,
+    ...content.contactHints,
+  ].filter(Boolean);
+
   return [
     `CONTEXT (what the seller cares about): ${site.llmProfile.context || 'not provided'}`,
     `FOCUS (extra instructions from the user): ${site.llmProfile.prompt || 'none'}`,
@@ -85,11 +91,21 @@ export function buildUserPrompt(
     'Return a JSON object matching EXACTLY this shape (keys with null or [] when data is unavailable):',
     ...schema,
     '',
+    extractedFacts.length > 0
+      ? [
+          '=== EXTRACTED FACTS (scraped from page metadata/links — deterministic; prefer these over inference) ===',
+          ...extractedFacts,
+          '=== END EXTRACTED FACTS ===',
+          '',
+        ].join('\n')
+      : '',
     '=== WEBSITE CONTENT START ===',
     `Target URL: ${content.finalUrl}`,
     `Site title: ${content.title}`,
     `Meta description: ${content.description}`,
     content.text,
     '=== WEBSITE CONTENT END ===',
-  ].join('\n');
+  ]
+    .filter((part) => part !== '')
+    .join('\n');
 }

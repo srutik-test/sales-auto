@@ -78,6 +78,8 @@ export async function analyzeSite(site: Site, content: SiteContent, settings: Pr
   // Grounding metadata — always visible in the report header.
   const totalChars = content.pagesFetched.reduce((sum, p) => sum + p.chars, 0);
   insight.evidenceNote = `Grounded in ${totalChars.toLocaleString()} characters extracted live from ${content.pagesFetched.length} page(s) of ${site.url} via ${labelProvider(site)}. Fields not stated on the website are flagged, not guessed.`;
+  insight.contactHints = content.contactHints;
+  insight.analyzedPages = content.pagesFetched;
 
   if (insight.scoreBreakdown && insight.scoreBreakdown.length > 0) {
     // Keep the headline score perfectly consistent with the weighted table.

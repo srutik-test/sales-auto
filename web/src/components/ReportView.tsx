@@ -32,6 +32,21 @@ export function ReportView({ site, run, onCopyEmail }: Props) {
           </span>
         </div>
         {insight.evidenceNote && <p className="provenance-note">{insight.evidenceNote}</p>}
+        {insight.analyzedPages && insight.analyzedPages.length > 0 && (
+          <details className="pages-analyzed">
+            <summary>
+              📚 {insight.analyzedPages.length} page{insight.analyzedPages.length === 1 ? '' : 's'} analyzed
+            </summary>
+            <ul>
+              {insight.analyzedPages.map((p) => (
+                <li key={p.url}>
+                  <span className="page-url">{p.url}</span>
+                  <span className="page-chars">{p.chars.toLocaleString()} chars</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {insight.unverified && insight.unverified.length > 0 && (
           <p className="unverified">
             🔎 Not stated on the website — <strong>verify before outreach</strong>:{' '}
@@ -114,6 +129,23 @@ export function ReportView({ site, run, onCopyEmail }: Props) {
         <div className="panel">
           <h3>Company Profile</h3>
           <p className="insight-summary">{insight.companyProfile}</p>
+        </div>
+      )}
+
+      {/* ── Contact hints scraped deterministically from the site ─────── */}
+      {insight.contactHints && insight.contactHints.length > 0 && (
+        <div className="panel">
+          <h3>
+            Contact Hints{' '}
+            <span className="h3-note">(found on the website itself — deterministic, not AI-guessed)</span>
+          </h3>
+          <div className="chip-cloud">
+            {insight.contactHints.map((h) => (
+              <span key={h} className="pill pill-contact">
+                {h}
+              </span>
+            ))}
+          </div>
         </div>
       )}
 

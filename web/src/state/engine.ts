@@ -3,6 +3,7 @@ import { MAX_CONCURRENT_RUNS } from '../config/catalog';
 import { generateInsight } from '../services/mockApi';
 import { analyzeSite, fetchSiteOnly, validateLiveConfig } from '../services/llm/realAnalysis';
 import type { Insight, PipelineStep, Run, Site } from '../types';
+import { prettyNameFromUrl } from '../utils/url';
 import type { Action, AppState } from './store';
 
 const TICK_MS = 120; // progress update cadence — small = silky progress bars
@@ -293,6 +294,16 @@ function startLiveDriver(
       await animateStep(0, CAP, () => fetchDone);
       const content = await contentPromise; // throws if the fetch failed
       completeCurrentStep(clock, new Date().toISOString());
+
+      // Nice touch: if the site still has its auto-derived name and the
+      // website itself told us the real company name (JSON-LD/meta/title),
+      // adopt it. User-given names are never overwritten.
+      if (content.companyName && siteSnapshot.name === prettyNameFromUrl(siteSnapshot.url)) {
+        const current = stateRef.current.sites.find((s) => s.id === siteSnapshot.id);
+        if (current && current.name === siteSnapshot.name && content.companyName !== current.name) {
+          dispatchRef.current({ type: 'site/update', site: { ...current, name: content.companyName } });
+        }
+      }
 
       // ── Steps 1..n · one LLM call, animated as the requested functions ──
       let llmStarted = false;
