@@ -1,0 +1,7 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Local env / editor files
+*.local
+.DS_Store

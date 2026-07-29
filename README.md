@@ -14,6 +14,18 @@
 
 ---
 
+## 🖥️ New: Web UI — Sales Insights Hub
+
+Prefer a visual dashboard? The [`web/`](web/) folder contains a minimal React + TypeScript app that orchestrates multiple prospect **sites** for sales insights (lead scores, follow-up dates, key details), with per-site **LLM profiles**, live pipeline **statuses**, and JSON export/import — fully simulated in-browser, no backend needed.
+
+```bash
+cd web && npm install && npm start   # opens http://localhost:3000
+```
+
+See **[web/README.md](web/README.md)** for the full guide.
+
+---
+
 ## What This Does
 
 Type a command in Claude Code and get instant, actionable sales intelligence:
