@@ -34,6 +34,34 @@ export async function fetchSiteOnly(site: Site): Promise<SiteContent> {
   return fetchSiteContent(site.url);
 }
 
+/**
+ * Fail-fast check run BEFORE any network work: verifies the site's provider
+ * has everything it needs (key, endpoint, model name). Returns a friendly
+ * message describing exactly what to fix, or null when all is well.
+ */
+export function validateLiveConfig(site: Site, settings: ProviderSettings): string | null {
+  const { provider, model } = site.llmProfile;
+  if (provider === 'demo') return null;
+  const conn = settings[provider] ?? {};
+
+  if (!model.trim()) {
+    return 'No model is set on this site\'s LLM Profile — edit the site and enter an exact model name (suggestions are shown in the field).';
+  }
+  if ((provider === 'openai' || provider === 'anthropic' || provider === 'gemini' || provider === 'groq' || provider === 'mistral') && !conn.apiKey?.trim()) {
+    return `No ${provider} API key saved yet. Open ⚙ AI Providers (top right), paste your key, hit "Test connection", then retry.`;
+  }
+  if (provider === 'custom' && !conn.baseUrl?.trim()) {
+    return 'No endpoint URL set for the custom provider. Add the base URL (e.g. http://localhost:1234/v1) in ⚙ AI Providers.';
+  }
+  if (provider === 'custom' && conn.baseUrl && !/^https?:\/\//i.test(conn.baseUrl.trim())) {
+    return 'The custom endpoint must start with http:// or https:// — fix it in ⚙ AI Providers.';
+  }
+  if (provider === 'ollama' && conn.baseUrl && !/^https?:\/\//i.test(conn.baseUrl.trim())) {
+    return 'The Ollama endpoint must start with http:// or https:// — fix it in ⚙ AI Providers.';
+  }
+  return null;
+}
+
 export async function analyzeSite(site: Site, content: SiteContent, settings: ProviderSettings): Promise<Insight> {
   const raw = await callLlm({
     profile: site.llmProfile,

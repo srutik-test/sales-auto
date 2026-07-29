@@ -33,7 +33,7 @@ export function Header({ canExport, onExport, onImportFile, onRestartTour, onOpe
           <button type="button" className="btn btn-ghost" onClick={onOpenSettings} data-tour="settings" aria-label="AI provider settings">
             ⚙ AI Providers
           </button>
-          <InfoTip label="AI providers">
+          <InfoTip label="AI providers" side="bottom" align="end">
             Connect your brains once: OpenAI, Claude, Gemini, Groq, Mistral, local Ollama or a custom endpoint.
             Keys stay in this browser only.
           </InfoTip>
@@ -43,7 +43,7 @@ export function Header({ canExport, onExport, onImportFile, onRestartTour, onOpe
           <button type="button" className="btn btn-ghost" onClick={onExport} disabled={!canExport} data-tour="export">
             ⤓ Export
           </button>
-          <InfoTip label="Export">
+          <InfoTip label="Export" side="bottom" align="end">
             Downloads all your Sites, LLM Profiles and Insights as one JSON file — perfect for backups or sharing.
           </InfoTip>
         </div>
@@ -63,7 +63,7 @@ export function Header({ canExport, onExport, onImportFile, onRestartTour, onOpe
               e.target.value = ''; // allow importing the same file twice
             }}
           />
-          <InfoTip label="Import">
+          <InfoTip label="Import" side="bottom" align="end">
             Loads a previously exported JSON file. Sites with the same web address are merged automatically.
           </InfoTip>
         </div>
@@ -72,7 +72,7 @@ export function Header({ canExport, onExport, onImportFile, onRestartTour, onOpe
           <button type="button" className="btn btn-ghost" onClick={onRestartTour} data-tour="help" aria-label="Restart the guided tour">
             ✦ Help
           </button>
-          <InfoTip label="Help">
+          <InfoTip label="Help" side="bottom" align="end">
             Replays the short guided tour. It also runs automatically the first time you open the app.
           </InfoTip>
         </div>

@@ -12,7 +12,21 @@ standalone — no server, no database. Two run modes:
 | Mode | What it does | Needs |
 | ---- | ------------ | ----- |
 | **✨ Demo** | Simulated sample insights, clearly labelled as demo data | Nothing — works offline, free |
-| **🌐 Live** | Fetches the **real website text** and analyzes it with **your** AI provider — strictly grounded in what the site actually says | An API key (OpenAI, Claude, Gemini, Groq, Mistral), local Ollama, or a custom endpoint |
+| **🌐 Live** | Fetches the **real website text** via the app's **built-in site reader** and analyzes it with **your** AI provider — strictly grounded in what the site actually says | An API key (OpenAI, Claude, Gemini, Groq, Mistral), local Ollama, or a custom endpoint |
+
+### The built-in site reader (why live fetching just works)
+
+`npm start` ships a tiny server-side relay at `/api/fetch-site` (part of the dev server — also
+active in `npm run preview`). It reads the target website from Node, so there is **no CORS problem
+and no dependency on flaky third-party proxies** (public proxies remain only as a last-resort
+fallback for statically hosted builds).
+
+It is locked down by default: http/https only, no credentials-in-URL, **SSRF protection** (the
+hostname is DNS-resolved and private/loopback/link-local/reserved IPs — e.g. your router, localhost
+or cloud metadata endpoints — are refused), 15 s timeout, ~2.5 MB response cap, plain GET, no
+cookies, and it binds to localhost only. API keys are additionally **pre-flight checked** before
+every run: a live analysis won't even start until the provider has a valid key/endpoint/model — you
+get a precise "what to fix" message instead of a wasted failure.
 
 ---
 
@@ -216,17 +230,21 @@ web/
 
 ## Privacy (worth knowing in live mode)
 
-- **API keys:** localStorage only; sent only to the chosen provider; never exported.
-- **Website content:** fetched via public CORS relays (allorigins/corsproxy.io) because browsers
-  block direct cross-site reads. That means the page HTML passes through that relay, and the
-  extracted text is sent to your chosen LLM provider. For sensitive targets use **Ollama**/custom
-  local endpoints — and see the roadmap item for a tiny self-hosted relay.
+- **API keys:** localStorage only; sent only to the chosen provider; never exported; pre-flight
+  validated before runs; one click to wipe all of them.
+- **Website content:** fetched by the **built-in local relay** (no third party involved) and the
+  extracted text is sent to your chosen LLM provider. (Only if you host the built app statically —
+  e.g. GitHub Pages — does it fall back to public CORS relays; for sensitive targets prefer local
+  `npm start` and/or Ollama.)
+- **Relay security:** see "The built-in site reader" above — SSRF-guarded and localhost-only.
+  `SIH_RELAY_ALLOW_LOCAL=1` exists solely for the repo's own automated tests; never enable it
+  anywhere shared.
 
 ---
 
 ## Roadmap / optional enhancements (future work)
 
-1. **Tiny local relay** (`npx sales-insights-relay`) to fetch sites without third-party proxies.
+1. ~~Tiny local relay to fetch sites without third-party proxies.~~ ✅ **Shipped** — see "The built-in site reader".
 2. **Server mode**: scheduling (nightly re-runs), email/Slack follow-up reminders, webhooks.
 3. **Auth & multi-user** workspaces (with keys stored server-side, encrypted).
 4. **Contact enrichment** via real APIs (Hunter, Apollo) linked from decision-maker rows.

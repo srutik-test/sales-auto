@@ -526,6 +526,7 @@ button { font-family: inherit; }
   left: 50%;
   transform: translateX(-50%) translateY(4px);
   width: 230px;
+  max-width: min(260px, calc(100vw - 2rem));
   padding: 0.6rem 0.75rem;
   border-radius: 10px;
   background: #20294a;
@@ -536,8 +537,9 @@ button { font-family: inherit; }
   box-shadow: var(--shadow);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease, transform 140ms ease;
+  transition: opacity 140ms ease;
   z-index: 70;
+  text-align: left;
 }
 .infotip-bubble::after {
   content: '';
@@ -550,6 +552,40 @@ button { font-family: inherit; }
 }
 .infotip:hover .infotip-bubble,
 .infotip:focus-within .infotip-bubble { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Placement variants — bottom (below the trigger) and edge alignment */
+.infotip-bubble.side-bottom {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+.infotip-bubble.side-bottom::after {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: #20294a;
+}
+.infotip-bubble.align-end {
+  left: auto;
+  right: -6px;
+  transform: none;
+}
+.infotip-bubble.align-end::after {
+  left: auto;
+  right: 12px;
+  transform: none;
+}
+.infotip-bubble.align-start {
+  left: -6px;
+  transform: none;
+}
+.infotip-bubble.align-start::after {
+  left: 12px;
+  transform: none;
+}
+.infotip:hover .infotip-bubble.align-end,
+.infotip:focus-within .infotip-bubble.align-end,
+.infotip:hover .infotip-bubble.align-start,
+.infotip:focus-within .infotip-bubble.align-start { transform: none; }
 
 /* ── 11 · Detail view ──────────────────────────────────────────────────── */
 .detail { display: flex; flex-direction: column; gap: 1.1rem; }

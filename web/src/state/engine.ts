@@ -1,7 +1,7 @@
 import { useEffect, useRef, type Dispatch } from 'react';
 import { MAX_CONCURRENT_RUNS } from '../config/catalog';
 import { generateInsight } from '../services/mockApi';
-import { analyzeSite, fetchSiteOnly } from '../services/llm/realAnalysis';
+import { analyzeSite, fetchSiteOnly, validateLiveConfig } from '../services/llm/realAnalysis';
 import type { Insight, PipelineStep, Run, Site } from '../types';
 import type { Action, AppState } from './store';
 
@@ -226,6 +226,15 @@ function startLiveDriver(
   notify: Notify,
 ): () => void {
   const clock = initClock(run);
+
+  // Preflight: never spend network on a run we already know can't work.
+  const configProblem = validateLiveConfig(siteSnapshot, stateRef.current.settings);
+  if (configProblem) {
+    const site = stateRef.current.sites.find((s) => s.id === run.siteId);
+    failRun(dispatchRef, notify, run, site, clock, configProblem);
+    return () => undefined;
+  }
+
   if (clock.stepIndex >= clock.steps.length) return () => undefined;
   if (!clock.steps[clock.stepIndex].startedAt) clock.steps[clock.stepIndex].startedAt = new Date().toISOString();
 

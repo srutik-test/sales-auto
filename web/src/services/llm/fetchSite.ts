@@ -4,12 +4,11 @@ import type { SiteContent } from '../../types';
  * Website content extraction — the factual grounding for live analyses.
  *
  * Browsers block direct cross-site fetching (CORS), so we try, in order:
- *   1. a direct fetch (works for the rare site with open CORS),
- *   2. public CORS proxies (allorigins, corsproxy.io).
- *
- * NOTE: route (2) sends the page HTML through a third party. Fine for public
- * marketing pages; see README "Privacy" — or use Ollama/local models plus the
- * roadmap note for a self-hosted proxy.
+ *   1. the app's built-in local relay (/api/fetch-site — included in `npm
+ *      start` and `npm run preview`; fetches from Node, no CORS, SSRF-guarded);
+ *   2. a direct fetch (works for the rare site with open CORS);
+ *   3. public CORS proxies as a last resort (only relevant when the app is
+ *      hosted statically without the relay — they can be slow/flaky).
  */
 
 const MAX_CHARS_TOTAL = 16_000;
@@ -106,15 +105,41 @@ function pageBlock(url: string, page: { title: string; headings: string[]; text:
     .join('\n');
 }
 
-// ── Fetch with CORS fallbacks ───────────────────────────────────────────────
+// ── Fetch with relay → direct → proxy fallbacks ────────────────────────────
 
 const RAW_PROXIES = [
   (u: string) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
   (u: string) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
 ];
 
+// null = unknown yet, true/false = learned for this page-load
+let relayAvailable: boolean | null = null;
+
 async function fetchTextWithFallback(url: string): Promise<string> {
-  // 1) direct — succeeds only for CORS-open sites
+  // 1) Built-in local relay (present when served by `npm start` / `npm run preview`)
+  if (relayAvailable !== false) {
+    try {
+      const res = await fetch(`/api/fetch-site?url=${encodeURIComponent(url)}`, {
+        signal: AbortSignal.timeout(25_000),
+      });
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        relayAvailable = false; // static hosting — no relay middleware
+      } else {
+        relayAvailable = true;
+        const data = (await res.json()) as { html?: string; error?: string };
+        if (res.ok && data.html && looksLikeHtml(data.html)) return data.html;
+        // The relay IS the definitive fetcher — its error is the real answer
+        // (DNS failure, target HTTP error, timeout), proxies won't do better.
+        throw new FetchSiteError(data.error ?? 'The relay could not read the website.');
+      }
+    } catch (err) {
+      if (err instanceof FetchSiteError) throw err;
+      relayAvailable = false; // can't even reach the relay — act as if absent
+    }
+  }
+
+  // 2) Direct fetch — succeeds only for CORS-open sites
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     if (res.ok) {
@@ -125,18 +150,18 @@ async function fetchTextWithFallback(url: string): Promise<string> {
     /* expected for most sites; fall through */
   }
 
-  // 2) public proxies
+  // 3) Public proxies (flaky — last resort for statically-hosted builds)
   const errors: string[] = [];
   for (const wrap of RAW_PROXIES) {
     try {
       const res = await fetch(wrap(url), { signal: AbortSignal.timeout(20_000) });
       if (!res.ok) {
-        errors.push(`proxy returned HTTP ${res.status}`);
+        errors.push(`relay returned HTTP ${res.status}`);
         continue;
       }
       const html = await res.text();
       if (!looksLikeHtml(html)) {
-        errors.push('proxy returned no HTML');
+        errors.push('relay returned no HTML');
         continue;
       }
       return html;
@@ -146,8 +171,7 @@ async function fetchTextWithFallback(url: string): Promise<string> {
   }
 
   throw new FetchSiteError(
-    `Couldn't read this website — the site and the public CORS proxies all refused (${errors[0] ?? 'blocked'}). ` +
-      'Check the address, confirm the site is publicly reachable, or try again in a moment. (Details: most websites block direct browser reads, so we fetch through a relay.)',
+    `Couldn't read this website (${errors[0] ?? 'blocked'}). If you're running the app locally, make sure you started it with \`npm start\` — the built-in site reader is included and reliable. Public fallback relays are temporarily refusing requests.`,
   );
 }
 
