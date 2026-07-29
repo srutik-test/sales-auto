@@ -2,15 +2,14 @@
  * Core domain vocabulary used across the whole app.
  *
  *   Site        → a web property you want sales insights about
- *   LLM Profile → per-site "brain settings" (model, context, prompt, creativity)
+ *   LLM Profile → per-site "brain" (which provider + model, context, prompt)
  *   Run         → one analysis of a site, step by step (the pipeline)
- *   Insight     → the results a run produces (score, follow-up, key details)
- *   Status      → queued → in-progress → completed
+ *   Insight     → the results a run produces (score, follow-up, full report)
+ *   Status      → queued → in-progress → completed | failed
  */
 
-export type Status = 'queued' | 'in-progress' | 'completed';
+export type Status = 'queued' | 'in-progress' | 'completed' | 'failed';
 
-/** The sales functions a user can enable per site. */
 export type SalesFunctionKey =
   | 'lead-scoring'
   | 'follow-up'
@@ -18,40 +17,61 @@ export type SalesFunctionKey =
   | 'contact-discovery'
   | 'news-monitoring';
 
-/** Simulated model tiers for an LLM profile. */
-export type ModelId = 'fast' | 'balanced' | 'thorough';
+/** Every "brain" the app can use. 'demo' = offline simulation, no key needed. */
+export type ProviderId =
+  | 'demo'
+  | 'openai'
+  | 'anthropic'
+  | 'gemini'
+  | 'groq'
+  | 'mistral'
+  | 'ollama'
+  | 'custom';
+
+/** Speed tiers used by the offline demo mode. */
+export type DemoTier = 'fast' | 'balanced' | 'thorough';
 
 export interface LLMProfile {
-  /** Friendly name, e.g. "Balanced Analyst". */
+  /** Friendly name, e.g. "GPT-4o-mini Analyst". */
   name: string;
-  /** Which simulated model tier to use. */
-  model: ModelId;
+  /** Which brain powers this site's analysis. */
+  provider: ProviderId;
+  /** Model id, e.g. "gpt-4o-mini", "claude-3-5-haiku-latest", "llama3.1:8b". */
+  model: string;
+  /** Demo mode only: how quick/deep the simulation runs. */
+  demoTier: DemoTier;
   /** What YOU sell / your ideal customer — used as grounding context. */
   context: string;
   /** Focus instructions the analysis should pay attention to. */
   prompt: string;
-  /** 0 = focused & predictable, 1 = creative & exploratory. */
+  /** 0 = focused & predictable, 1 = creative & exploratory (= temperature). */
   creativity: number;
 }
 
-export interface Site {
-  id: string;
-  /** Friendly label (auto-derived from the URL if left blank). */
-  name: string;
-  /** Normalized URL, always including https:// */
-  url: string;
-  functions: SalesFunctionKey[];
-  llmProfile: LLMProfile;
-  createdAt: string; // ISO timestamp
+/** Connection details for one provider (keys live here, NOT in site profiles). */
+export interface ProviderConnection {
+  apiKey?: string;
+  baseUrl?: string;
 }
 
-/** One step inside a pipeline run. */
+/** Settings panel state, keyed by provider ('demo' has no connection). */
+export type ProviderSettings = Partial<Record<ProviderId, ProviderConnection>>;
+
+export interface Site {
+  id: string;
+  name: string;
+  url: string; // normalized, always including https://
+  functions: SalesFunctionKey[];
+  llmProfile: LLMProfile;
+  createdAt: string; // ISO
+}
+
 export interface PipelineStep {
   key: string; // 'scan' or a SalesFunctionKey
   label: string;
   status: Status;
   progress: number; // 0–100
-  startedAt: string | null; // ISO timestamps, filled while running
+  startedAt: string | null;
   completedAt: string | null;
 }
 
@@ -73,40 +93,129 @@ export interface Contact {
   role: string;
 }
 
+// ── Rich report sections (mirroring the prospect-analysis sample) ───────────
+
+export interface ScoreBreakdownRow {
+  category: string;
+  score: number; // 0–100
+  weight: number; // 0–1, sums to 1
+  finding: string;
+}
+
+export interface DecisionMaker {
+  name: string;
+  title: string;
+  buyingRole: string; // Economic Buyer / Champion / …
+  anchor: string; // personalization anchor
+  strategy: string; // approach strategy
+}
+
+export interface BantRow {
+  dimension: string; // Budget / Authority / Need / Timeline
+  score: number; // 0–25
+  evidence: string;
+  confidence: string;
+}
+
+export interface MeddicRow {
+  element: string;
+  finding: string;
+  confidence: string;
+}
+
+export interface ObjectionPrep {
+  objection: string;
+  response: string;
+}
+
+export interface FirstEmail {
+  subjectA: string;
+  subjectB: string;
+  body: string;
+  cta: string;
+}
+
+export interface OutreachPlan {
+  framework: string;
+  channels: string;
+  objections: ObjectionPrep[];
+  firstEmail: FirstEmail;
+}
+
+export interface ActionPlan {
+  immediate: string[]; // next 24–48 h
+  shortTerm: string[]; // 1–2 weeks
+  longTerm: string[]; // 1–3 months
+}
+
 /**
- * Results of a run. Every section is optional because the enabled
- * sales functions decide what gets produced.
+ * Results of a run. Sections are optional: the enabled sales functions and
+ * the provider decide what gets produced. Anything the website did not state
+ * stays undefined / is listed in `unverified` — never invented.
  */
 export interface Insight {
-  score?: number; // 0–100, produced by Lead Scoring
+  // ── Core (always present in demo & live modes when functions enabled) ──
+  score?: number; // 0–100
   grade?: 'A' | 'B' | 'C' | 'D';
-  summary?: string;
-  followUp?: FollowUpInfo; // produced by Follow-up Planner
-  details: KeyDetail[]; // always produced by the Website Scan
-  competitors: string[]; // produced by Competitor Check
-  contacts: Contact[]; // produced by Contact Discovery
-  activities: string[]; // produced by Recent Activity
+  summary?: string; // one-line verdict shown on cards
+  followUp?: FollowUpInfo;
+  details: KeyDetail[]; // produced by the Website Scan
+  competitors: string[];
+  contacts: Contact[];
+  activities: string[];
+
+  // ── Rich report sections ──
+  executiveSummary?: string;
+  snapshot?: KeyDetail[];
+  scoreBreakdown?: ScoreBreakdownRow[];
+  companyProfile?: string;
+  decisionMakers?: DecisionMaker[];
+  bant?: BantRow[];
+  meddic?: MeddicRow[];
+  buyingSignals?: string[];
+  redFlags?: string[];
+  competitiveAngles?: string[];
+  outreach?: OutreachPlan;
+  actionPlan?: ActionPlan;
+
+  // ── Honesty / anti-hallucination metadata ──
+  confidence?: 'high' | 'medium' | 'low';
+  /** Fields the website did NOT state (rendered instead of guessing). */
+  unverified?: string[];
+  /** Where the analysis came from ("simulated demo" or "N chars from M pages"). */
+  evidenceNote?: string;
 }
 
 export interface Run {
   id: string;
   siteId: string;
   status: Status;
-  overallProgress: number; // 0–100 across all steps
+  /** Whether this run used the offline simulator or a live LLM provider. */
+  mode: 'demo' | 'live';
+  overallProgress: number; // 0–100
   steps: PipelineStep[];
-  /** Pre-computed per-step durations (ms) so progress is smooth & resumable. */
-  stepDurationsMs: number[];
+  stepDurationsMs: number[]; // demo-mode pacing; live mode caps progress instead
   insight: Insight | null;
+  error: string | null; // user-friendly failure message when status === 'failed'
   queuedAt: string;
   startedAt: string | null;
   completedAt: string | null;
 }
 
-/** Shape of the JSON file used by Export / Import. */
 export interface ExportBundle {
   app: 'sales-insights-hub';
-  version: 1;
+  version: 2;
   exportedAt: string;
   sites: Site[];
   runs: Record<string, Run[]>;
+}
+
+/** Website text extracted before a live analysis (fetchSite service). */
+export interface SiteContent {
+  finalUrl: string;
+  title: string;
+  description: string;
+  /** Combined, truncated plain text from homepage + key subpages. */
+  text: string;
+  pagesFetched: { url: string; chars: number }[];
 }

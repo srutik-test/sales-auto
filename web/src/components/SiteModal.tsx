@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DEFAULT_PROFILE, MAX_SITES, SALES_FUNCTIONS } from '../config/catalog';
 import { useApp } from '../state/store';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import type { LLMProfile, SalesFunctionKey, Site } from '../types';
 import { uid } from '../utils/id';
 import { hostnameFrom, normalizeUrl, prettyNameFromUrl } from '../utils/url';
@@ -14,10 +15,12 @@ interface Props {
   onClose(): void;
   /** When provided, the modal edits this site instead of adding a new one. */
   editing?: Site;
+  /** Opens ⚙ Settings (for adding API keys without leaving the form). */
+  onOpenSettings(): void;
 }
 
-/** Add/Edit Site dialog — the only form in the app, kept deliberately short. */
-export function SiteModal({ open, onClose, editing }: Props) {
+/** Add/Edit Site dialog — the main form in the app, kept deliberately short. */
+export function SiteModal({ open, onClose, editing, onOpenSettings }: Props) {
   const { sites, addSite, updateSite, queueRun } = useApp();
   const toast = useToast();
 
@@ -40,23 +43,14 @@ export function SiteModal({ open, onClose, editing }: Props) {
     setError(null);
   }, [open, editing]);
 
-  // Close on Escape, autofocus the URL field, restore focus on unmount.
+  useDialogA11y(open, onClose);
+
+  // Autofocus the URL field when opened.
   useEffect(() => {
     if (!open) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    document.body.style.overflow = 'hidden';
     const focusTimer = window.setTimeout(() => urlFieldRef.current?.focus(), 30);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-      window.clearTimeout(focusTimer);
-      previouslyFocused?.focus?.();
-    };
-  }, [open, onClose]);
+    return () => window.clearTimeout(focusTimer);
+  }, [open]);
 
   if (!open) return null;
 
@@ -187,7 +181,7 @@ export function SiteModal({ open, onClose, editing }: Props) {
               ))}
             </fieldset>
 
-            <LlmProfileFields value={profile} onChange={setProfile} />
+            <LlmProfileFields value={profile} onChange={setProfile} onOpenSettings={onOpenSettings} />
 
             {!editing && (
               <label className="check-row run-now-row">

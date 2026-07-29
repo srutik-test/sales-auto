@@ -1,18 +1,24 @@
 # Sales Insights Hub 🧭
 
 A minimal, friendly web UI that **orchestrates multiple "sites" (web properties) for sales insights**.
-Add a prospect's website, give it an **LLM Profile**, press **Run Insights**, and watch a live
-pipeline produce a lead score, follow-up dates and key company details — all in your browser.
+Add a prospect's website (or paste a whole spreadsheet of them), give each site an **LLM Profile**
+("which brain should think about this site"), press **Run Insights**, and watch a live pipeline turn
+the real website text into a full sales report: lead score, decision makers, BANT/MEDDIC, outreach
+plan and a ready-to-send first email.
 
 Built as the web companion to the [AI Sales Team CLI](../README.md) in this repository, but fully
-standalone: everything (state, pipeline, "AI") is **simulated locally** so anyone can run it with
-two commands — no accounts, no servers, no API keys.
+standalone — no server, no database. Two run modes:
+
+| Mode | What it does | Needs |
+| ---- | ------------ | ----- |
+| **✨ Demo** | Simulated sample insights, clearly labelled as demo data | Nothing — works offline, free |
+| **🌐 Live** | Fetches the **real website text** and analyzes it with **your** AI provider — strictly grounded in what the site actually says | An API key (OpenAI, Claude, Gemini, Groq, Mistral), local Ollama, or a custom endpoint |
 
 ---
 
 ## Quick start (2 commands)
 
-You need **Node.js 18 or newer** installed ([download here](https://nodejs.org) if you don't have it).
+You need **Node.js 18 or newer** ([download](https://nodejs.org)).
 
 ```bash
 cd web          # if you aren't already inside the web/ folder
@@ -20,60 +26,115 @@ npm install     # once — installs React, Vite and TypeScript
 npm start       # starts the app and opens http://localhost:3000
 ```
 
-That's it. The first time the app opens, a **30-second guided tour** walks you through everything.
-To try it instantly, click **“✨ Explore with 3 sample sites”** on the welcome screen.
+The first time the app opens, a **guided tour** walks you through everything. Want to see it
+instantly? Click **“✨ Explore with 3 sample sites”** (demo mode, no key needed).
 
-| Command           | What it does                                       |
-| ----------------- | -------------------------------------------------- |
-| `npm start`       | Dev server at http://localhost:3000 (auto-opens)   |
-| `npm run dev`     | Same as `npm start`                                |
-| `npm run build`   | Type-check + production build into `web/dist/`     |
-| `npm run preview` | Serve the production build locally                 |
+| Command             | What it does                                     |
+| ------------------- | ------------------------------------------------ |
+| `npm start`         | Dev server at http://localhost:3000 (auto-opens) |
+| `npm run build`     | Type-check + production build into `web/dist/`   |
+| `npm run preview`   | Serve the production build locally               |
 | `npm run typecheck` | Type-check only (`tsc --noEmit`)                 |
 
 ---
 
-## How to use it
+## 1 · Connect your brain (Settings → AI Providers)
 
-### The four words you need
+Click **⚙ AI Providers** in the header. Every row has a **Get a key ↗** link and a
+**⚡ Test connection** button.
 
-| Term           | Meaning                                                                                 |
-| -------------- | --------------------------------------------------------------------------------------- |
-| **Site**       | A web property you track — usually a prospect's homepage (e.g. `acme.com`).             |
-| **LLM Profile** | Per-site "brain settings": model speed, your business context, a focus prompt, creativity. |
-| **Insight**    | What an analysis produces: lead **Score**, **Follow-up** status & due date, key details. |
-| **Status**     | Every operation is one of **Queued → In Progress → Completed**, always with timestamps.  |
+| Provider | What you need | Good for |
+| -------- | ------------- | -------- |
+| **Demo · Simulated** | Nothing — built in, default | Exploring the app, offline demos |
+| **OpenAI** | Key from [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | Reliable default (`gpt-4o-mini` is cheap and great) |
+| **Anthropic (Claude)** | Key from [console.anthropic.com](https://console.anthropic.com/settings/keys) | Careful, well-grounded factual extraction |
+| **Google (Gemini)** | Key from [aistudio.google.com](https://aistudio.google.com/app/apikey) | Generous free tier, fast (`gemini-2.0-flash`) |
+| **Groq** | Key from [console.groq.com](https://console.groq.com/keys) | Ultra-fast — ideal for bulk lists of sites |
+| **Mistral AI** | Key from [console.mistral.ai](https://console.mistral.ai/api-keys) | Strong EU provider, affordable |
+| **Ollama (local)** | The free [Ollama](https://ollama.com) app running on your machine, e.g. `ollama pull llama3.1:8b` | Private, free, no limits — fully local |
+| **Custom endpoint** | Any OpenAI-compatible base URL (LM Studio, vLLM, LiteLLM, company proxy…) | Bring your own infrastructure |
 
-### Day-to-day flow
+**Ollama tips:** the default endpoint is `http://localhost:11434` (change anytime in Settings).
+If the browser can't reach it, restart Ollama with `OLLAMA_ORIGINS="*"`.
 
-1. **Add a Site** — click `＋ Add Site`, paste a web address (`acme.com` is enough, `https://` is
-   added for you), pick a display name (or accept the auto-derived one), and tick the
-   **sales functions** you want:
-   - **Lead Scoring** — 0–100 fit score + grade (A–D) + one-line verdict
-   - **Follow-up Planner** — next contact date (overdue / due today / scheduled) + message angle
-   - **Competitor Check** — who's also circling the account
-   - **Contact Discovery** — likely decision-makers
-   - **Recent Activity** — fresh buying signals (funding, hiring, launches)
-2. **Give it an LLM Profile** — start from a preset (*Quick Scanner*, *Balanced Analyst*,
-   *Deep Researcher*) or customize: model tier (Quick / Balanced / Thorough), a one-line “what you
-   sell” context, a focus prompt, and a creativity slider. Profiles are **per site** — a strategic
-   account can use Deep Researcher while a long-list site uses Quick Scanner.
-3. **Run Insights** — the pipeline starts with **Queued** (max 2 analyses run concurrently, so
-   queuing is real), moves to **In Progress** with live per-step progress bars and timestamps, and
-   ends **Completed** with the full Insight. A toast announces when results are ready.
-4. **Open the Details** — the detail view shows the whole pipeline step list (start/end/duration
-   per step), the LLM profile that produced it, every insight panel, and the run history.
-5. **Export / Import** — `⤓ Export` in the header downloads one JSON file with all sites, profiles
-   and completed insights. `⤒ Import` loads it back (merging by web address, so no duplicates).
+**Privacy:** keys live **only in your browser's localStorage**, are sent **only** to that
+provider's API when you run an analysis, and are **never** included in JSON exports. “Clear all
+keys” wipes them instantly.
 
-You can track **up to 10 sites** (per the product spec; change `MAX_SITES` in
-`src/config/catalog.ts` to raise it).
+## 2 · Add sites (one or a thousand)
 
-### Where is my data?
+**One by one** — `＋ Add Site`: paste an address (`acme.com` is enough), pick sales functions, and
+choose this site's **LLM Profile**: provider + model (with per-provider suggestions and ready-made
+presets), your "what we sell" context, a focus prompt, and a creativity slider. Each site can use a
+**different brain**.
 
-Everything is stored in your browser's **localStorage** (`sih.sites.v1`, `sih.runs.v1`). Close the
-tab and come back — your sites are still there. If you close mid-analysis, interrupted runs simply
-re-queue and finish when you return.
+**In bulk from a sheet** — `⇪ Import list`: copy a column (or whole table) from Excel / Google
+Sheets / a CSV and paste it in. The app finds the websites and company names automatically, shows a
+preview (skipping duplicates, already-tracked and invalid rows), and then asks **how you want to
+proceed**: which sales functions and which shared LLM Profile to apply to all of them, run now or
+later. Analyses then **process in parallel** (a few at a time; the rest show as Queued).
+
+**Run everything** — `▶ Run all` queues a fresh analysis for every idle site. Live-mode runs warn
+you about API cost before starting. A filter box appears automatically once you have several sites.
+
+## 3 · Read the report
+
+Open a site to see the **pipeline** (Queued → In Progress → Completed, per-step progress bars and
+timestamps; live mode literally watches the real fetch and model call) and, when finished, the full
+report — the same structure as the CLI's `/sales prospect`:
+
+- **Executive Summary** and **Prospect Snapshot** table
+- **Lead Score** with weighted **Score Breakdown** (the headline number always equals the weighted total)
+- **Company Profile**
+- **Decision Maker Map** (names, titles, buying roles, personalization anchors, approach)
+- **BANT scorecard** and **MEDDIC** assessment
+- **Buying Signals** and honest **Red Flags**
+- **Competitive Landscape** (competitors + positioning angles) and **Recent Activity**
+- **Follow-up** due date & recommendation, objection prep, and a **Ready-to-Send First Email**
+  (one-click copy)
+- **Prioritized Action Plan** (now / 1–2 weeks / 1–3 months)
+
+`⧉ Copy report (Markdown)` exports the whole report in the classic Markdown format, ready to paste
+into docs/CRM. JSON **Export/Import** in the header carries everything (except API keys) between
+browsers/machines, merging by web address.
+
+## Accuracy & anti-hallucination (the honest version)
+
+No AI can promise "100% accurate" — anyone who does is marketing. What this app *does* is make
+guessing structurally hard and visibly flagged:
+
+1. **Grounding** — live mode first fetches the site's real text (homepage + obvious About/Team/
+   Contact subpages) and the model receives **only that text**; the system prompt forbids outside
+   knowledge about the company.
+2. **Nulls over inventions** — the prompt contract requires `null` for anything the site doesn't
+   state, listed in an `unverified` array — rendered as “🔎 Not stated on the website — verify
+   before outreach” instead of a made-up fact.
+3. **Estimates labelled** — any estimated number must carry an “(estimate, unverified)” suffix.
+4. **Evidence in-line** — findings must reference specific on-page evidence; every report header
+   states exactly how many characters of which pages it was grounded in, and which provider/model
+   produced it.
+5. **Consistency** — the headline score is recomputed from the weighted breakdown, so parts and
+   total can't disagree.
+6. **Honest modes** — demo insights are watermark-labelled "⚠ Simulated demo data" everywhere
+   (on screen *and* in exported Markdown) so sample numbers can never masquerade as real ones.
+7. **Confidence** — each report carries a High/Medium/Low confidence chip; low means "little
+   evidence found", not "trust this anyway".
+
+Practical tips for the most factual output: keep **Creativity** low (Focused), prefer a stronger
+model for important accounts, and treat anything in the unverified list as homework, not fact.
+
+## Failed runs
+
+If a fetch or model call fails (bad key, CORS block, offline, rate limit, malformed JSON), the run
+ends as **Failed** with a plain-language reason, a “Common fixes” checklist, **Retry**, and a
+shortcut into Settings. Nothing is lost — retry whenever you like.
+
+## Where is my data?
+
+Everything is stored in your browser's **localStorage** (`sih.sites.v1`, `sih.runs.v1`,
+`sih.settings.v1`). Close the tab and come back — your sites, reports and provider connections are
+still there. Mid-analysis runs are safely re-queued on return (demo finishes locally; live runs
+start their network work again).
 
 ---
 
@@ -81,114 +142,95 @@ re-queue and finish when you return.
 
 ```
 web/
-├── index.html                  # entry page
-├── package.json                # scripts & deps (React + Vite + TS only)
-├── vite.config.ts              # dev server (port 3000, auto-open)
-├── tsconfig.json               # strict TypeScript
-├── public/
-│   └── favicon.svg
+├── index.html                   # entry page
+├── package.json                 # scripts & deps (React + Vite + TS only)
+├── vite.config.ts / tsconfig.json
+├── public/favicon.svg
 └── src/
-    ├── main.tsx                # React bootstrap
-    ├── App.tsx                 # providers, view router, export/import wiring
-    ├── styles.css              # whole design system (plain CSS, no UI libs)
-    ├── types.ts                # Site, LLMProfile, Run, Insight, Status …
+    ├── main.tsx / App.tsx       # bootstrap, providers, view router, export/import wiring
+    ├── styles.css               # whole design system (plain CSS, no UI libs)
+    ├── types.ts                 # Site, LLMProfile, ProviderSettings, Run, Insight, Status…
     │
     ├── config/
-    │   └── catalog.ts          # ← TWEAK ME: MAX_SITES, sales functions, models, presets
+    │   └── catalog.ts           # ← TWEAK ME: limits, sales functions, PROVIDERS, presets
     │
-    ├── utils/                  # pure helpers
-    │   ├── id.ts               # unique ids
-    │   ├── url.ts              # forgiving URL parsing ("acme.com" → https://acme.com)
-    │   └── format.ts           # human dates ("In 3 days", "5 min ago")
+    ├── utils/                   # id.ts · url.ts · format.ts (pure helpers)
     │
-    ├── services/               # the "backend", all in-browser
-    │   ├── random.ts           # seeded RNG (mulberry32) → believable, stable fake data
-    │   ├── mockApi.ts          # ← SIMULATED AI: pipeline planning + insight generation
-    │   ├── storage.ts          # localStorage load/save + export/import validation
-    │   ├── merge.ts            # import-merge logic (dedupe by URL, cap sites)
-    │   └── samples.ts          # the 3 "sample sites" for first-time users
+    ├── hooks/
+    │   └── useDialogA11y.ts     # shared modal behavior (Esc, focus restore, scroll lock)
+    │
+    ├── services/
+    │   ├── random.ts            # seeded RNG for believable demo data
+    │   ├── mockApi.ts           # ← DEMO MODE: simulated pipeline plan + rich sample report
+    │   ├── realAnalysis.ts      # live pipeline: sanitize LLM JSON → Insight (defensive)
+    │   ├── llm/
+    │   │   ├── providers.ts     # adapters: OpenAI/Claude/Gemini/Groq/Mistral/Ollama/custom
+    │   │   ├── fetchSite.ts     # fetch homepage+subpages via CORS fallbacks, extract text
+    │   │   └── analysisPrompt.ts# the anti-hallucination JSON contract
+    │   ├── fetchSite / prompts… # (see llm/)
+    │   ├── storage.ts           # localStorage + export/import validation + v1→v2 migration
+    │   ├── merge.ts             # import-merge (dedupe by URL, cap sites)
+    │   ├── bulkImport.ts        # paste-a-spreadsheet parser (CSV/TSV/prose lines)
+    │   ├── reportMarkdown.ts    # Insight → classic Markdown report
+    │   └── samples.ts           # the 3 demo sample sites
     │
     ├── state/
-    │   ├── store.tsx           # Context + useReducer, persistence, action creators
-    │   └── engine.ts           # simulated job runner: promotes Queued runs, ticks progress
+    │   ├── store.tsx            # Context + useReducer (sites, runs, provider settings)
+    │   └── engine.ts            # job runner: demo timers + live fetch/LLM drivers
     │
-    └── components/             # reusable, prop-typed UI pieces
-        ├── Header.tsx          # brand + Export/Import/Help (tour anchors)
-        ├── Dashboard.tsx       # view 1: site cards grid, add-site, limit notice
-        ├── EmptyState.tsx      # first-run welcome + sample sites
-        ├── SiteCard.tsx        # one site: status, score ring, follow-up chip, actions
-        ├── SiteModal.tsx       # add/edit form (URL, functions, run-now toggle)
-        ├── LlmProfileFields.tsx# the LLM Profile editor (presets + 4 knobs)
-        ├── SiteDetail.tsx      # view 2: pipeline timeline + insight panels + history
-        ├── ScoreRing.tsx       # SVG 0–100 gauge
-        ├── ProgressBar.tsx     # accessible progress bar
-        ├── StatusBadge.tsx     # Queued / In Progress / Completed / idle
-        ├── InfoTip.tsx         # keyboard-accessible "?" tooltips
-        ├── Toasts.tsx          # toast notifications (context + viewport)
-        └── Tour.tsx            # self-built onboarding tour (no library)
+    └── components/
+        ├── Header.tsx           # brand + ⚙ Providers/Export/Import/Help (tour anchors)
+        ├── Dashboard.tsx        # cards grid, search, Add/Import-list/Run-all
+        ├── EmptyState.tsx       # first-run welcome (+ bulk import entry)
+        ├── SiteCard.tsx         # one site: status, score, follow-up, actions
+        ├── SiteModal.tsx        # add/edit site
+        ├── LlmProfileFields.tsx # provider+model+context+prompt+creativity editor
+        ├── SettingsModal.tsx    # provider connections + ⚡ Test connection
+        ├── BulkImportModal.tsx  # 2-step sheet import (paste → choose skills & brain)
+        ├── SiteDetail.tsx       # pipeline timeline, failures, report, history
+        ├── ReportView.tsx       # the full rich report renderer
+        ├── ScoreRing.tsx / ProgressBar.tsx / StatusBadge.tsx / InfoTip.tsx / Toasts.tsx / Tour.tsx
 ```
-
-## How it works (the simulation)
-
-- The **engine** (`state/engine.ts`) is a tiny job runner: it scans the store, promotes Queued
-  runs into up-to-2 concurrent In Progress slots, and drives each run with a 120 ms timer —
-  writing per-step progress, timestamps, and finally an Insight.
-- **Insight generation** (`services/mockApi.ts`) is deterministic-looking fake data seeded from the
-  site URL + run id: same run ⇒ same numbers; re-run ⇒ fresh-but-plausible numbers. The chosen
-  **model tier changes real behavior** — Thorough takes ~3× longer per step (visible in the
-  progress bars) and surfaces extra detail (more competitors, contacts, signals).
-- **No network calls are ever made.** To go live, replace `generateInsight(site, run)` with a
-  `fetch()` to your backend and keep the same `Insight` shape — the UI won't change.
 
 ## Customizing for your team
 
 | Want to change…                | Where                                                        |
 | ------------------------------ | ------------------------------------------------------------ |
-| Site limit (default 10)        | `MAX_SITES` in `src/config/catalog.ts`                        |
-| Concurrent runs (default 2)    | `MAX_CONCURRENT_RUNS` in `src/config/catalog.ts`              |
+| Site limit (default 50)        | `MAX_SITES` in `src/config/catalog.ts`                        |
+| Concurrent runs (default 3)    | `MAX_CONCURRENT_RUNS` in `src/config/catalog.ts`              |
 | Sales functions list           | `SALES_FUNCTIONS` in `src/config/catalog.ts`                  |
-| Model tiers & speed per tier   | `MODELS` in `src/config/catalog.ts`                           |
-| LLM profile presets            | `LLM_PRESETS` / `DEFAULT_PROFILE` in `src/config/catalog.ts` |
-| Fake data flavor (names, industries, activities…) | word pools at the top of `src/services/mockApi.ts` |
-| Colors, radius, shadows        | CSS custom properties at the top of `src/styles.css`          |
+| Providers / models / defaults  | `PROVIDERS` in `src/config/catalog.ts`                        |
+| LLM profile presets            | `LLM_PRESETS` / `DEFAULT_PROFILE` in `src/config/catalog.ts`  |
+| The JSON report schema         | `buildUserPrompt` in `src/services/llm/analysisPrompt.ts` + `sanitizeInsight` in `realAnalysis.ts` |
+| CORS proxies for live fetching | `RAW_PROXIES` in `src/services/llm/fetchSite.ts`              |
+| Demo data flavor               | word pools at the top of `src/services/mockApi.ts`            |
+| Colors / radii / shadows       | CSS custom properties at the top of `src/styles.css`          |
 
 ## Accessibility & UX notes
 
-- Guided **onboarding tour** on first visit (replay via `✦ Help`), with keyboard support
-  (`←`/`→` navigate, `Esc` closes) and graceful fallback on small screens.
-- **InfoTip** tooltips (ⓘ / ?) explain every field in plain language; they open on hover *and*
-  keyboard focus.
-- Live regions announce status changes (`aria-live`), progress bars expose
-  `role="progressbar"` values, the modal is a labelled `role="dialog"` that closes on `Esc` and
-  restores focus afterward.
-- Visible focus rings, color-blind-safe status vocabulary (icon + text, never color alone), and
-  `prefers-reduced-motion` support.
-- Responsive down to phones; terminology kept consistent everywhere: **Site, LLM Profile,
-  Insight, Status**.
+- Guided **onboarding tour** (replay via `✦ Help`), keyboard support, graceful small-screen fallback.
+- **InfoTip** tooltips explain every field in plain language (hover + keyboard focus).
+- Live status announcements (`aria-live`), `role="progressbar"` values, labelled dialogs with Esc
+  and focus restore, visible focus rings, `prefers-reduced-motion` support.
+- Consistent plain vocabulary everywhere: **Site, LLM Profile, Insight, Status**.
 
-## Important: this is a demo
+## Privacy (worth knowing in live mode)
 
-All insights are **simulated** — no website is actually visited and no real AI runs. Lead scores,
-competitors, contacts and activities are plausible test data. Do not make sales decisions from them.
-The footer inside the app says the same.
+- **API keys:** localStorage only; sent only to the chosen provider; never exported.
+- **Website content:** fetched via public CORS relays (allorigins/corsproxy.io) because browsers
+  block direct cross-site reads. That means the page HTML passes through that relay, and the
+  extracted text is sent to your chosen LLM provider. For sensitive targets use **Ollama**/custom
+  local endpoints — and see the roadmap item for a tiny self-hosted relay.
 
 ---
 
 ## Roadmap / optional enhancements (future work)
 
-Deliberately **out of scope** for this MVP, in rough priority order:
-
-1. **Real backend** — replace `services/mockApi.ts` with REST calls. Suggested minimal API:
-   ```
-   POST   /api/sites               create a site        GET /api/sites            list sites
-   PATCH  /api/sites/:id           edit settings        DELETE /api/sites/:id    remove
-   POST   /api/sites/:id/runs      start a pipeline     GET  /api/runs/:id        poll status/steps + insight
-   ```
-2. **Authentication & multi-user** (accounts, team workspaces, roles).
-3. **Real crawling + LLM extraction** (server-side fetch of the site, structured output from an LLM using the stored profile).
-4. **Scheduling** — nightly re-runs, follow-up reminders by email/Slack, webhook alerts.
-5. **A database** (Postgres/SQLite) instead of localStorage; server-side export/import.
-6. **Tests** — unit tests for `mockApi`/`merge`/reducers (Vitest) + a Playwright smoke test.
-7. **Dark mode**, i18n, and CSV export alongside JSON.
+1. **Tiny local relay** (`npx sales-insights-relay`) to fetch sites without third-party proxies.
+2. **Server mode**: scheduling (nightly re-runs), email/Slack follow-up reminders, webhooks.
+3. **Auth & multi-user** workspaces (with keys stored server-side, encrypted).
+4. **Contact enrichment** via real APIs (Hunter, Apollo) linked from decision-maker rows.
+5. **Tests**: Vitest unit coverage for services/reducers + Playwright smoke tests.
+6. **CSV export**, i18n, dark mode.
 
 MIT-licensed, same as the parent repository.

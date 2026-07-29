@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Dashboard } from './components/Dashboard';
 import { Header } from './components/Header';
+import { SettingsModal } from './components/SettingsModal';
 import { SiteDetail } from './components/SiteDetail';
 import { SiteModal } from './components/SiteModal';
 import { ToastProvider, useToast } from './components/Toasts';
@@ -17,11 +18,16 @@ function Shell() {
   const toast = useToast();
   const [route, setRoute] = useState<Route>({ view: 'dashboard' });
   const [addOpen, setAddOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(() => !loadTourSeen());
 
-  // The simulated job runner; toasts announce completions app-wide.
+  // The job runner; toasts announce completions & failures app-wide.
   usePipelineEngine(app.state, app.dispatch, (notice) => {
-    toast(`✅ Insights ready for ${notice.siteName}${notice.score !== undefined ? ` — score ${notice.score}` : ''}.`, 'success');
+    if (notice.status === 'completed') {
+      toast(`✅ Insights ready for ${notice.siteName}${notice.score !== undefined ? ` — score ${notice.score}` : ''}.`, 'success');
+    } else {
+      toast(`⚠ Analysis failed for ${notice.siteName}${notice.error ? ` — ${notice.error}` : ''}`, 'error');
+    }
   });
 
   const handleExport = useCallback(() => {
@@ -33,7 +39,7 @@ function Shell() {
     a.download = `sales-insights-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    toast('Exported your sites and insights as JSON. 💾', 'success');
+    toast('Exported your sites and insights as JSON (API keys are never exported). 💾', 'success');
   }, [app.state, toast]);
 
   const handleImportFile = useCallback(
@@ -54,6 +60,8 @@ function Shell() {
     [app, toast],
   );
 
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+
   return (
     <div className="app-shell">
       <Header
@@ -61,24 +69,30 @@ function Shell() {
         onExport={handleExport}
         onImportFile={handleImportFile}
         onRestartTour={() => setTourOpen(true)}
+        onOpenSettings={openSettings}
       />
 
       <main className="app-main">
         {route.view === 'dashboard' ? (
-          <Dashboard onOpenSite={(siteId) => setRoute({ view: 'site', siteId })} onAddSite={() => setAddOpen(true)} />
+          <Dashboard
+            onOpenSite={(siteId) => setRoute({ view: 'site', siteId })}
+            onAddSite={() => setAddOpen(true)}
+            onOpenSettings={openSettings}
+          />
         ) : (
-          <SiteDetail siteId={route.siteId} onBack={() => setRoute({ view: 'dashboard' })} />
+          <SiteDetail siteId={route.siteId} onBack={() => setRoute({ view: 'dashboard' })} onOpenSettings={openSettings} />
         )}
       </main>
 
       <footer className="app-footer">
         <p>
-          Sales Insights Hub · Demo build — analyses are simulated locally in your browser; no data leaves your
-          device.
+          Sales Insights Hub · Live mode reads public website text and sends it to YOUR chosen AI provider; demo
+          mode is simulated. Nothing is uploaded anywhere else — keys and data stay in this browser.
         </p>
       </footer>
 
-      <SiteModal open={addOpen} onClose={() => setAddOpen(false)} />
+      <SiteModal open={addOpen} onClose={() => setAddOpen(false)} onOpenSettings={openSettings} />
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <Tour open={tourOpen} onDone={() => setTourOpen(false)} />
     </div>
   );

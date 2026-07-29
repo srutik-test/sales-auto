@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { MODELS } from '../config/catalog';
+import { providerById } from '../config/catalog';
+import { buildReportMarkdown } from '../services/reportMarkdown';
 import { useApp } from '../state/store';
 import type { Run } from '../types';
-import { fmtDateTime, fmtDuration, fmtTime, relativeDay } from '../utils/format';
+import { fmtDateTime, fmtDuration, fmtTime } from '../utils/format';
 import { hostnameFrom } from '../utils/url';
 import { InfoTip } from './InfoTip';
 import { ProgressBar } from './ProgressBar';
-import { ScoreRing, scoreColor } from './ScoreRing';
+import { ReportView } from './ReportView';
 import { SiteModal } from './SiteModal';
 import { StatusBadge } from './StatusBadge';
 import { useToast } from './Toasts';
@@ -14,17 +15,17 @@ import { useToast } from './Toasts';
 interface Props {
   siteId: string;
   onBack(): void;
+  onOpenSettings(): void;
 }
 
-/** View 2 · site detail: live pipeline steps, timestamps and full insights. */
-export function SiteDetail({ siteId, onBack }: Props) {
+/** View 2 · site detail: live pipeline steps, timestamps and the full report. */
+export function SiteDetail({ siteId, onBack, onOpenSettings }: Props) {
   const { sites, runs, queueRun, isBusy, deleteSite } = useApp();
   const toast = useToast();
   const [editOpen, setEditOpen] = useState(false);
 
   const site = sites.find((s) => s.id === siteId);
   if (!site) {
-    // Site was deleted while the detail view was open.
     return (
       <section className="detail">
         <button type="button" className="btn btn-ghost" onClick={onBack}>
@@ -38,8 +39,8 @@ export function SiteDetail({ siteId, onBack }: Props) {
   const history = runs[site.id] ?? [];
   const run = history[0] ?? null;
   const busy = isBusy(site.id);
-  const insight = run?.status === 'completed' ? run.insight : null;
-  const model = MODELS.find((m) => m.id === site.llmProfile.model);
+  const provider = providerById(site.llmProfile.provider);
+  const isLive = site.llmProfile.provider !== 'demo';
 
   const handleDelete = () => {
     if (window.confirm(`Remove "${site.name}" and all of its insights? This can't be undone.`)) {
@@ -47,6 +48,19 @@ export function SiteDetail({ siteId, onBack }: Props) {
       toast(`Removed ${site.name}.`, 'info');
       onBack();
     }
+  };
+
+  const copy = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`${label} copied to clipboard. ⧉`, 'success');
+    } catch {
+      toast('Clipboard blocked by the browser — select the text and copy manually.', 'error');
+    }
+  };
+
+  const copyMarkdown = () => {
+    if (run?.insight) void copy(buildReportMarkdown(site, run, run.insight), 'Report (Markdown)');
   };
 
   return (
@@ -69,6 +83,11 @@ export function SiteDetail({ siteId, onBack }: Props) {
           <button type="button" className="btn btn-primary" onClick={() => queueRun(site)} disabled={busy}>
             {busy ? 'Analyzing…' : run ? '↻ Re-run Insights' : '▶ Run Insights'}
           </button>
+          {run?.status === 'completed' && run.insight && (
+            <button type="button" className="btn btn-ghost" onClick={copyMarkdown}>
+              ⧉ Copy report (Markdown)
+            </button>
+          )}
           <button type="button" className="btn btn-ghost" onClick={() => setEditOpen(true)}>
             ✎ Edit
           </button>
@@ -83,10 +102,12 @@ export function SiteDetail({ siteId, onBack }: Props) {
         <div>
           <span className="profile-card-label">
             LLM Profile{' '}
-            <InfoTip label="LLM Profile">The brain settings used for this site's analysis.</InfoTip>
+            <InfoTip label="LLM Profile">The brain used for this site's analysis.</InfoTip>
           </span>
           <strong>{site.llmProfile.name}</strong>
-          <span className="pill">{model?.label} model</span>
+          <span className={`pill ${isLive ? 'pill-ok' : ''}`}>
+            {isLive ? `🌐 ${provider.label} · ${site.llmProfile.model}` : '✨ Demo (simulated)'}
+          </span>
         </div>
         <p className="profile-card-prompt">“{site.llmProfile.prompt}”</p>
       </div>
@@ -95,7 +116,10 @@ export function SiteDetail({ siteId, onBack }: Props) {
         <div className="detail-empty">
           <p>
             <strong>No insights yet.</strong> Press <em>Run Insights</em> and watch the pipeline work through each
-            step below, live.
+            step below, live.{' '}
+            {isLive
+              ? 'This site uses a live provider, so it will read the real website.'
+              : 'This site is in Demo mode — switch its LLM Profile to a live provider for real website data.'}
           </p>
         </div>
       )}
@@ -108,8 +132,8 @@ export function SiteDetail({ siteId, onBack }: Props) {
               <h3 id="pipeline-title">
                 Pipeline{' '}
                 <InfoTip label="Pipeline">
-                  Every analysis moves through these steps. Status is always one of: Queued, In Progress,
-                  Completed — with timestamps so you can see exactly when things happened.
+                  Every analysis moves through these steps: Queued → In Progress → Completed (or Failed, with a
+                  clear reason). Timestamps show exactly when each step ran.
                 </InfoTip>
               </h3>
               <StatusBadge status={run.status} />
@@ -125,7 +149,8 @@ export function SiteDetail({ siteId, onBack }: Props) {
             <p className="run-meta" aria-live="polite">
               Queued {fmtTime(run.queuedAt)}
               {run.startedAt && ` · Started ${fmtTime(run.startedAt)}`}
-              {run.completedAt && ` · Completed ${fmtTime(run.completedAt)}`}
+              {run.completedAt && ` · ${run.status === 'failed' ? 'Failed' : 'Completed'} ${fmtTime(run.completedAt)}`}
+              {run.mode === 'live' && run.status !== 'failed' && ' · Live mode: reading the real website'}
             </p>
 
             <ol className="step-list">
@@ -146,101 +171,42 @@ export function SiteDetail({ siteId, onBack }: Props) {
                       </span>
                     </div>
                     {step.status !== 'queued' && (
-                      <ProgressBar value={step.progress} status={step.status} label={step.label} slim />
+                      <ProgressBar value={step.progress} status={step.status === 'failed' ? 'failed' : step.status} label={step.label} slim />
                     )}
                   </div>
                 </li>
               ))}
             </ol>
+
+            {run.status === 'failed' && (
+              <div className="panel panel-inset error-panel" role="alert">
+                <h4>⚠ Analysis failed</h4>
+                <p>{run.error ?? 'Something went wrong.'}</p>
+                <details className="error-tips">
+                  <summary>Common fixes</summary>
+                  <ul className="bullet-list">
+                    <li>Check that the website address is correct and publicly reachable.</li>
+                    <li>Verify the API key / endpoint in ⚙ Settings (use “Test connection”).</li>
+                    <li>Confirm the exact model name in this site's LLM Profile.</li>
+                    <li>
+                      Some networks block direct browser calls — try Ollama (local) or a different provider.
+                    </li>
+                  </ul>
+                </details>
+                <div className="error-actions">
+                  <button type="button" className="btn btn-primary" onClick={() => queueRun(site)}>
+                    ↻ Retry analysis
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={onOpenSettings}>
+                    ⚙ Open Settings
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* ── Insight panels ────────────────────────────────────────── */}
-          {insight && (
-            <div className="insight-grid" aria-label="Insights">
-              {insight.score !== undefined && (
-                <div className="panel insight-score">
-                  <h3>Lead Score</h3>
-                  <div className="score-hero">
-                    <ScoreRing score={insight.score} size={110} strokeWidth={10} />
-                    {insight.grade && (
-                      <span className="grade-chip" style={{ background: scoreColor(insight.score) }}>
-                        Grade {insight.grade}
-                      </span>
-                    )}
-                  </div>
-                  {insight.summary && <p className="insight-summary">{insight.summary}</p>}
-                </div>
-              )}
-
-              {insight.followUp && (
-                <div className="panel">
-                  <h3>Follow-up</h3>
-                  {insight.followUp.dueDate && (
-                    <p className={`chip chip-${insight.followUp.state} chip-lg`}>
-                      {insight.followUp.state === 'overdue' ? '⚠ Overdue · ' : ''}
-                      {relativeDay(insight.followUp.dueDate)}
-                    </p>
-                  )}
-                  <p className="insight-summary">{insight.followUp.recommendation}</p>
-                </div>
-              )}
-
-              <div className="panel">
-                <h3>Key Details</h3>
-                <dl className="detail-list">
-                  {insight.details.map((d) => (
-                    <div key={d.label} className="detail-list-row">
-                      <dt>{d.label}</dt>
-                      <dd>{d.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-
-              {insight.activities.length > 0 && (
-                <div className="panel">
-                  <h3>Recent Activity</h3>
-                  <ul className="bullet-list">
-                    {insight.activities.map((a) => (
-                      <li key={a}>{a}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {insight.contacts.length > 0 && (
-                <div className="panel">
-                  <h3>Likely Contacts</h3>
-                  <ul className="contact-list">
-                    {insight.contacts.map((c) => (
-                      <li key={`${c.name}-${c.role}`}>
-                        <span className="contact-avatar" aria-hidden="true">
-                          {c.name.charAt(0)}
-                        </span>
-                        <span>
-                          <strong>{c.name}</strong>
-                          <span className="contact-role">{c.role}</span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {insight.competitors.length > 0 && (
-                <div className="panel">
-                  <h3>Competitors Spotted</h3>
-                  <div className="chip-cloud">
-                    {insight.competitors.map((c, i) => (
-                      <span key={c} className="pill pill-competitor">
-                        #{i + 1} {c}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {/* ── Full report ───────────────────────────────────────────── */}
+          {run.status === 'completed' && run.insight && <ReportView site={site} run={run} onCopyEmail={(t) => void copy(t, 'Email')} />}
         </>
       )}
 
@@ -255,6 +221,7 @@ export function SiteDetail({ siteId, onBack }: Props) {
               <li key={h.id}>
                 <StatusBadge status={h.status} />
                 <span className="history-date">{fmtDateTime(h.completedAt ?? h.queuedAt)}</span>
+                <span className="pill">{h.mode === 'live' ? '🌐 live' : '✨ demo'}</span>
                 {h.insight?.score !== undefined && <span className="pill">Score {h.insight.score}</span>}
               </li>
             ))}
@@ -262,7 +229,7 @@ export function SiteDetail({ siteId, onBack }: Props) {
         </details>
       )}
 
-      <SiteModal open={editOpen} onClose={() => setEditOpen(false)} editing={site} />
+      <SiteModal open={editOpen} onClose={() => setEditOpen(false)} editing={site} onOpenSettings={onOpenSettings} />
     </section>
   );
 }

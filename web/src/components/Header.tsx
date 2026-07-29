@@ -6,10 +6,11 @@ interface Props {
   onExport(): void;
   onImportFile(file: File): void;
   onRestartTour(): void;
+  onOpenSettings(): void;
 }
 
-/** Top bar: brand + Export / Import / Help. Tour anchors live here. */
-export function Header({ canExport, onExport, onImportFile, onRestartTour }: Props) {
+/** Top bar: brand + Settings / Export / Import / Help. Tour anchors live here. */
+export function Header({ canExport, onExport, onImportFile, onRestartTour, onOpenSettings }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -28,6 +29,16 @@ export function Header({ canExport, onExport, onImportFile, onRestartTour }: Pro
       </div>
 
       <div className="header-actions">
+        <div className="header-action">
+          <button type="button" className="btn btn-ghost" onClick={onOpenSettings} data-tour="settings" aria-label="AI provider settings">
+            ⚙ AI Providers
+          </button>
+          <InfoTip label="AI providers">
+            Connect your brains once: OpenAI, Claude, Gemini, Groq, Mistral, local Ollama or a custom endpoint.
+            Keys stay in this browser only.
+          </InfoTip>
+        </div>
+
         <div className="header-action">
           <button type="button" className="btn btn-ghost" onClick={onExport} disabled={!canExport} data-tour="export">
             ⤓ Export

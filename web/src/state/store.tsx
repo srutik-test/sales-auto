@@ -11,18 +11,20 @@ import { MAX_RUNS_PER_SITE, MAX_SITES } from '../config/catalog';
 import { createRun } from '../services/mockApi';
 import { mergeImport, type MergeResult } from '../services/merge';
 import { loadPersisted, savePersisted, type ParsedImport } from '../services/storage';
-import type { Run, Site } from '../types';
+import type { ProviderConnection, ProviderId, ProviderSettings, Run, Site } from '../types';
 
 /**
  * Global app state, kept in a single Context + reducer (no external libs).
  *
- *   state.sites → the tracked sites (max MAX_SITES)
- *   state.runs  → siteId → list of runs, newest first
+ *   state.sites    → the tracked sites (max MAX_SITES)
+ *   state.runs     → siteId → list of runs, newest first
+ *   state.settings → provider connections (API keys, base URLs)
  */
 
 export interface AppState {
   sites: Site[];
   runs: Record<string, Run[]>;
+  settings: ProviderSettings;
 }
 
 export type Action =
@@ -31,6 +33,7 @@ export type Action =
   | { type: 'site/delete'; siteId: string }
   | { type: 'run/queue'; run: Run }
   | { type: 'run/patch'; siteId: string; runId: string; patch: Partial<Run> }
+  | { type: 'settings/update'; provider: ProviderId; connection: ProviderConnection | null }
   | { type: 'state/replace-all'; sites: Site[]; runs: Record<string, Run[]> };
 
 function reducer(state: AppState, action: Action): AppState {
@@ -49,7 +52,7 @@ function reducer(state: AppState, action: Action): AppState {
     case 'site/delete': {
       const runs = { ...state.runs };
       delete runs[action.siteId];
-      return { sites: state.sites.filter((s) => s.id !== action.siteId), runs };
+      return { ...state, sites: state.sites.filter((s) => s.id !== action.siteId), runs };
     }
     case 'run/queue': {
       const list = [action.run, ...(state.runs[action.run.siteId] ?? [])];
@@ -66,20 +69,27 @@ function reducer(state: AppState, action: Action): AppState {
         },
       };
     }
+    case 'settings/update': {
+      const settings = { ...state.settings };
+      if (action.connection === null) delete settings[action.provider];
+      else settings[action.provider] = action.connection;
+      return { ...state, settings };
+    }
     case 'state/replace-all': {
-      return { sites: action.sites, runs: action.runs };
+      return { ...state, sites: action.sites, runs: action.runs };
     }
     default:
       return state;
   }
 }
 
-/** Runs that were mid-flight when the tab closed become queued again. */
+/** Runs that were mid-flight when the tab closed become queued again;
+ *  completed (and failed) runs stay exactly as they were. */
 function requeueInterrupted(runs: Record<string, Run[]>): Record<string, Run[]> {
   const out: Record<string, Run[]> = {};
   for (const [siteId, list] of Object.entries(runs)) {
     out[siteId] = list.map((run) =>
-      run.status === 'completed'
+      run.status === 'completed' || run.status === 'failed'
         ? run
         : {
             ...run,
@@ -109,6 +119,7 @@ export interface AppApi {
   updateSite(site: Site): void;
   deleteSite(siteId: string): void;
   queueRun(site: Site): void;
+  updateSettings(provider: ProviderId, connection: ProviderConnection | null): void;
   importData(parsed: ParsedImport): MergeResult['stats'];
 }
 
@@ -117,7 +128,7 @@ const AppContext = createContext<AppApi | null>(null);
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, undefined, (): AppState => {
     const persisted = loadPersisted();
-    return { sites: persisted.sites, runs: requeueInterrupted(persisted.runs) };
+    return { sites: persisted.sites, runs: requeueInterrupted(persisted.runs), settings: persisted.settings };
   });
 
   // Persist on every change (data is tiny, so this is cheap).
@@ -153,6 +164,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const queueRun = useCallback((site: Site) => dispatch({ type: 'run/queue', run: createRun(site) }), []);
 
+  const updateSettings = useCallback(
+    (provider: ProviderId, connection: ProviderConnection | null) =>
+      dispatch({ type: 'settings/update', provider, connection }),
+    [],
+  );
+
   const importData = useCallback(
     (parsed: ParsedImport): MergeResult['stats'] => {
       const merged = mergeImport(state.sites, state.runs, parsed);
@@ -174,9 +191,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateSite,
       deleteSite,
       queueRun,
+      updateSettings,
       importData,
     }),
-    [state, latestRun, isBusy, addSite, updateSite, deleteSite, queueRun, importData],
+    [state, latestRun, isBusy, addSite, updateSite, deleteSite, queueRun, updateSettings, importData],
   );
 
   return <AppContext.Provider value={api}>{children}</AppContext.Provider>;

@@ -16,7 +16,7 @@
 
 ## 🖥️ New: Web UI — Sales Insights Hub
 
-Prefer a visual dashboard? The [`web/`](web/) folder contains a minimal React + TypeScript app that orchestrates multiple prospect **sites** for sales insights (lead scores, follow-up dates, key details), with per-site **LLM profiles**, live pipeline **statuses**, and JSON export/import — fully simulated in-browser, no backend needed.
+Prefer a visual dashboard? The [`web/`](web/) folder contains a minimal React + TypeScript app that orchestrates multiple prospect **sites** for sales insights — connect any brain (**OpenAI, Claude, Gemini, Groq, Mistral, local Ollama or a custom endpoint**, plus a free offline demo mode), paste a single URL or a whole spreadsheet of sites, and get website-grounded reports (score, decision makers, BANT/MEDDIC, outreach plan) with live pipeline statuses and built-in anti-hallucination flags.
 
 ```bash
 cd web && npm install && npm start   # opens http://localhost:3000

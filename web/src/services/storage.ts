@@ -1,16 +1,22 @@
-import { DEFAULT_PROFILE, MAX_SITES, SALES_FUNCTIONS } from '../config/catalog';
-import type { ExportBundle, LLMProfile, Run, SalesFunctionKey, Site } from '../types';
+import { DEFAULT_PROFILE, MAX_SITES, PROVIDERS, SALES_FUNCTIONS } from '../config/catalog';
+import type { ExportBundle, LLMProfile, ProviderSettings, Run, SalesFunctionKey, Site } from '../types';
 import { normalizeUrl, prettyNameFromUrl } from '../utils/url';
 import { uid } from '../utils/id';
 
 /**
  * Persistence layer: everything is stored in the browser's localStorage,
- * which keeps the app fully frontend-only. Keys are versioned (`v1`) so a
- * future format change can migrate safely.
+ * which keeps the app fully frontend-only. Keys are versioned so format
+ * changes can migrate safely.
+ *
+ *   sih.sites.v1    → sites (their LLMProfile is migrated v1 → v2 on load)
+ *   sih.runs.v1     → run history
+ *   sih.settings.v1 → provider connections (API keys, base URLs)
+ *   sih.tour.v1     → onboarding tour flag
  */
 
 const SITES_KEY = 'sih.sites.v1';
 const RUNS_KEY = 'sih.runs.v1';
+const SETTINGS_KEY = 'sih.settings.v1';
 const TOUR_KEY = 'sih.tour.v1';
 
 // ── Load ────────────────────────────────────────────────────────────────────
@@ -18,15 +24,17 @@ const TOUR_KEY = 'sih.tour.v1';
 export interface PersistedState {
   sites: Site[];
   runs: Record<string, Run[]>;
+  settings: ProviderSettings;
 }
 
 export function loadPersisted(): PersistedState {
   try {
     const sites = coerceSites(JSON.parse(localStorage.getItem(SITES_KEY) ?? 'null'));
     const runs = coerceRuns(JSON.parse(localStorage.getItem(RUNS_KEY) ?? 'null'), sites);
-    return { sites, runs };
+    const settings = coerceSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null'));
+    return { sites, runs, settings };
   } catch {
-    return { sites: [], runs: {} };
+    return { sites: [], runs: {}, settings: {} };
   }
 }
 
@@ -36,6 +44,7 @@ export function savePersisted(state: PersistedState): void {
   try {
     localStorage.setItem(SITES_KEY, JSON.stringify(state.sites));
     localStorage.setItem(RUNS_KEY, JSON.stringify(state.runs));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
   } catch {
     // Storage full or unavailable — the app keeps working in memory.
   }
@@ -58,9 +67,10 @@ export function saveTourSeen(): void {
 // ── Export ──────────────────────────────────────────────────────────────────
 
 export function buildExportJson(state: PersistedState): string {
+  // NOTE: provider settings (API keys!) are deliberately NOT exported.
   const bundle: ExportBundle = {
     app: 'sales-insights-hub',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     sites: state.sites,
     runs: onlyCompletedRuns(state.runs),
@@ -101,13 +111,22 @@ export function parseImportJson(text: string): ParsedImport {
 // ── Validation / coercion helpers ───────────────────────────────────────────
 
 const KNOWN_FUNCTIONS = new Set<string>(SALES_FUNCTIONS.map((f) => f.key));
+const KNOWN_PROVIDERS = new Set<string>(PROVIDERS.map((p) => p.id));
 
 function coerceProfile(raw: unknown): LLMProfile {
-  const p = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<LLMProfile>;
-  const model = p.model === 'fast' || p.model === 'balanced' || p.model === 'thorough' ? p.model : DEFAULT_PROFILE.model;
+  const p = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const provider = typeof p.provider === 'string' && KNOWN_PROVIDERS.has(p.provider) ? (p.provider as LLMProfile['provider']) : 'demo';
+  // Migration from v1 profiles: {model: 'fast'|'balanced'|'thorough'} → demo tiers.
+  const legacyTier = p.model === 'fast' || p.model === 'balanced' || p.model === 'thorough' ? p.model : null;
+  const demoTier =
+    p.demoTier === 'fast' || p.demoTier === 'balanced' || p.demoTier === 'thorough'
+      ? p.demoTier
+      : (legacyTier as LLMProfile['demoTier']) ?? DEFAULT_PROFILE.demoTier;
   return {
     name: typeof p.name === 'string' && p.name.trim() ? p.name : DEFAULT_PROFILE.name,
-    model,
+    provider,
+    model: typeof p.model === 'string' && !legacyTier ? p.model : provider === 'demo' ? 'simulated' : '',
+    demoTier,
     context: typeof p.context === 'string' ? p.context : DEFAULT_PROFILE.context,
     prompt: typeof p.prompt === 'string' ? p.prompt : DEFAULT_PROFILE.prompt,
     creativity: typeof p.creativity === 'number' && p.creativity >= 0 && p.creativity <= 1 ? p.creativity : DEFAULT_PROFILE.creativity,
@@ -127,14 +146,10 @@ function coerceSite(raw: unknown): Site | null {
     id: typeof s.id === 'string' && s.id ? s.id : uid(),
     name: typeof s.name === 'string' && s.name.trim() ? s.name : prettyNameFromUrl(url),
     url,
-    functions: functions.length > 0 ? functions : KNOWN_FUNCTIONS_ALL(),
+    functions: functions.length > 0 ? functions : SALES_FUNCTIONS.map((f) => f.key),
     llmProfile: coerceProfile(s.llmProfile),
     createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
   };
-}
-
-function KNOWN_FUNCTIONS_ALL(): SalesFunctionKey[] {
-  return SALES_FUNCTIONS.map((f) => f.key);
 }
 
 function coerceSites(raw: unknown): Site[] {
@@ -150,7 +165,7 @@ function coerceSites(raw: unknown): Site[] {
   return out;
 }
 
-const VALID_STATUS = new Set(['queued', 'in-progress', 'completed']);
+const VALID_STATUS = new Set(['queued', 'in-progress', 'completed', 'failed']);
 
 function coerceRun(raw: unknown, siteId: string): Run | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -172,10 +187,12 @@ function coerceRun(raw: unknown, siteId: string): Run | null {
     id: typeof r.id === 'string' && r.id ? r.id : uid(),
     siteId,
     status: r.status as Run['status'],
+    mode: r.mode === 'live' ? 'live' : 'demo',
     overallProgress: typeof r.overallProgress === 'number' ? Math.min(100, Math.max(0, r.overallProgress)) : 0,
     steps,
     stepDurationsMs: Array.isArray(r.stepDurationsMs) ? r.stepDurationsMs : steps.map(() => 2000),
     insight: (r.insight as Run['insight']) ?? null,
+    error: typeof r.error === 'string' ? r.error : null,
     queuedAt: typeof r.queuedAt === 'string' ? r.queuedAt : new Date().toISOString(),
     startedAt: typeof r.startedAt === 'string' ? r.startedAt : null,
     completedAt: typeof r.completedAt === 'string' ? r.completedAt : null,
@@ -194,10 +211,25 @@ function coerceRuns(raw: unknown, sites: Site[]): Record<string, Run[]> {
   return out;
 }
 
+function coerceSettings(raw: unknown): ProviderSettings {
+  if (typeof raw !== 'object' || raw === null) return {};
+  const out: ProviderSettings = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!KNOWN_PROVIDERS.has(key) || key === 'demo') continue;
+    if (typeof value !== 'object' || value === null) continue;
+    const conn = value as { apiKey?: unknown; baseUrl?: unknown };
+    out[key as keyof ProviderSettings] = {
+      apiKey: typeof conn.apiKey === 'string' ? conn.apiKey : undefined,
+      baseUrl: typeof conn.baseUrl === 'string' ? conn.baseUrl : undefined,
+    };
+  }
+  return out;
+}
+
 /**
  * Only completed runs are ever exported/imported. Queued or in-progress
- * runs are tied to live timers, so carrying them across sessions would
- * resurrect pipelines that can't finish.
+ * runs are tied to live timers/API calls, so carrying them across sessions
+ * would resurrect pipelines that can't finish.
  */
 export function onlyCompletedRuns(runs: Record<string, Run[]>): Record<string, Run[]> {
   const out: Record<string, Run[]> = {};

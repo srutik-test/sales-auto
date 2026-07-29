@@ -19,35 +19,41 @@ interface TourStep {
 const STEPS: TourStep[] = [
   {
     title: 'Welcome to Sales Insights Hub 👋',
-    body: 'This app watches your prospect websites and turns each one into clear sales signals — a lead score, a follow-up date and key company details. Thirty seconds and you’ll know your way around.',
+    body: 'This app reads your prospect websites and turns each one into a rich sales report — lead score, decision makers, BANT/MEDDIC, outreach plan, even a ready-to-send first email. Thirty seconds and you’ll know your way around.',
+  },
+  {
+    target: 'settings',
+    title: '1 · Connect a brain',
+    body: 'In ⚙ AI Providers, plug in OpenAI, Claude, Gemini, Groq or Mistral with an API key — or run Ollama locally, or use a custom endpoint. Keys stay only in this browser. No key? Every site also works in free offline Demo mode.',
   },
   {
     target: 'add-site',
-    title: '1 · Add a Site',
-    body: 'A Site is any web property you want to track — usually a prospect’s homepage. Paste the address here; “acme.com” is all you need to type.',
+    title: '2 · Add a Site',
+    body: 'A Site is any web property you want to track — usually a prospect’s homepage. Paste the address here; “acme.com” is all you need to type. Each site gets its own LLM Profile: which provider & model, your business context, and what to focus on.',
   },
   {
-    title: '2 · Pick an LLM Profile',
-    body: 'When adding a site you also choose its LLM Profile — the “brain settings” for that site: model speed, your business context, and what to focus on. Ready-made presets mean zero guesswork, and you can customize everything.',
+    target: 'bulk',
+    title: '3 · Or import a whole list',
+    body: 'Have a spreadsheet of prospect websites? Paste the column straight in — sites are created automatically, then you pick which sales functions to run and everything processes in parallel.',
   },
   {
-    title: '3 · Watch the Status',
-    body: 'Each analysis moves through Queued → In Progress → Completed, with a live progress bar and timestamps. The dashboard always shows the freshest result per site.',
+    title: '4 · Watch the Status',
+    body: 'Live mode fetches the real website text first, then your chosen model writes the report — strictly grounded in what the site actually says. Anything not stated on the site is flagged as unverified instead of being invented. Every run shows Queued → In Progress → Completed with live progress and timestamps (or Failed, with clear fix-it tips).',
   },
   {
     target: 'export',
-    title: 'Export',
-    body: 'Download everything — Sites, LLM Profiles and Insights — as a single JSON file. Handy for backups or sharing with a colleague.',
+    title: '5 · Export',
+    body: 'Download everything — Sites, LLM Profiles and completed reports — as a single JSON file. API keys are never included. Handy for backups or sharing with a colleague.',
   },
   {
     target: 'import',
-    title: 'Import',
-    body: 'Bring a previously exported file back in. Sites with the same web address merge automatically, so nothing is ever duplicated.',
+    title: '6 · Import',
+    body: 'Bring a previously exported JSON file back in. Sites with the same web address merge automatically, so nothing is ever duplicated.',
   },
   {
     target: 'help',
     title: 'That’s it! 🎉',
-    body: 'Add your first site to see it all live. You can replay this tour anytime from the Help button. Happy selling!',
+    body: 'Add your first site (or try the sample list) to see it all live. You can replay this tour anytime from the Help button. Happy selling!',
   },
 ];
 

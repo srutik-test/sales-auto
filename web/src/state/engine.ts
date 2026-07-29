@@ -1,7 +1,8 @@
 import { useEffect, useRef, type Dispatch } from 'react';
 import { MAX_CONCURRENT_RUNS } from '../config/catalog';
 import { generateInsight } from '../services/mockApi';
-import type { PipelineStep, Run, Site } from '../types';
+import { analyzeSite, fetchSiteOnly } from '../services/llm/realAnalysis';
+import type { Insight, PipelineStep, Run, Site } from '../types';
 import type { Action, AppState } from './store';
 
 const TICK_MS = 120; // progress update cadence — small = silky progress bars
@@ -9,29 +10,30 @@ const TICK_MS = 120; // progress update cadence — small = silky progress bars
 export interface CompletionNotice {
   siteName: string;
   siteId: string;
+  status: 'completed' | 'failed';
   score?: number;
+  error?: string;
 }
 
 /**
- * The pipeline engine — a tiny simulated "job runner".
+ * The pipeline engine — a small job runner driving every analysis.
  *
  * It watches the store and:
  *   1. promotes Queued runs into In Progress when a slot is free
- *      (max MAX_CONCURRENT_RUNS at once, so Queued is genuinely observable);
- *   2. drives each In Progress run with a timer, ticking step progress,
- *      writing timestamps, and finally attaching a generated Insight.
- *
- * All simulated — replace `generateInsight` with a real API call for a live
- * backend and this hook becomes the client-side poller.
+ *      (max MAX_CONCURRENT_RUNS, so queued work is genuinely visible);
+ *   2. drives each run with one of two drivers:
+ *      • demo  → pure timers (offline simulation)
+ *      • live  → real website fetch + one real LLM call, with step
+ *                progress animated but *gated* on the actual work finishing
+ *   3. stamps timestamps everywhere and reports failures as status 'failed'.
  */
 export function usePipelineEngine(
   state: AppState,
   dispatch: Dispatch<Action>,
   onComplete?: (notice: CompletionNotice) => void,
 ): void {
-  // runId → stop function, for timers currently driving a run.
+  // runId → stop function, for drivers currently running.
   const drivers = useRef(new Map<string, () => void>());
-  // Always-fresh references for use inside timer callbacks.
   const stateRef = useRef(state);
   stateRef.current = state;
   const dispatchRef = useRef(dispatch);
@@ -49,7 +51,7 @@ export function usePipelineEngine(
       }
     }
 
-    // 0 · Stop timers whose run finished or whose site was deleted.
+    // 0 · Stop drivers whose run finished/failed or whose site was deleted.
     for (const [runId, stop] of drivers.current) {
       if (!active.some((r) => r.id === runId)) {
         stop();
@@ -72,11 +74,15 @@ export function usePipelineEngine(
       }
     }
 
-    // 2 · Make sure every in-progress run has a live timer driving it.
+    // 2 · Make sure every in-progress run has a live driver.
     for (const run of active) {
-      if (!drivers.current.has(run.id)) {
-        drivers.current.set(run.id, startDriver(run, stateRef, dispatchRef, onCompleteRef));
-      }
+      if (drivers.current.has(run.id)) continue;
+      const site = state.sites.find((s) => s.id === run.siteId);
+      if (!site) continue;
+      const stop = run.mode === 'live'
+        ? startLiveDriver(run, site, stateRef, dispatchRef, onCompleteRef)
+        : startDemoDriver(run, stateRef, dispatchRef, onCompleteRef);
+      drivers.current.set(run.id, stop);
     }
   }, [state]);
 
@@ -90,76 +96,229 @@ export function usePipelineEngine(
   }, []);
 }
 
-function startDriver(
-  initialRun: Run,
-  stateRef: { current: AppState },
-  dispatchRef: { current: Dispatch<Action> },
-  onCompleteRef: { current: ((notice: CompletionNotice) => void) | undefined },
-): () => void {
-  // The driver keeps its own local clock model; the store is only ever
-  // *written* to, so closure staleness is not an issue.
-  const total = initialRun.steps.length;
-  const steps: PipelineStep[] = initialRun.steps.map((s) => ({ ...s }));
+// ── Shared plumbing ─────────────────────────────────────────────────────────
 
+type Ref<T> = { current: T };
+type Notify = Ref<((notice: CompletionNotice) => void) | undefined>;
+
+interface StepClock {
+  steps: PipelineStep[];
+  stepIndex: number;
+  stepStartedStamp: number;
+}
+
+function initClock(run: Run): StepClock {
+  const steps = run.steps.map((s) => ({ ...s }));
   let stepIndex = steps.findIndex((s) => s.status !== 'completed');
-  if (stepIndex === -1) return () => undefined; // already finished
+  if (stepIndex === -1) stepIndex = steps.length; // defensive: all done already
+  const firstDuration = run.stepDurationsMs[stepIndex] ?? 1500;
+  return {
+    steps,
+    stepIndex,
+    stepStartedStamp: Date.now() - ((steps[stepIndex]?.progress ?? 0) / 100) * firstDuration,
+  };
+}
 
-  // Resume mid-step if needed (e.g. after a re-render driven restart).
-  let stepStartedStamp =
-    Date.now() - (steps[stepIndex].progress / 100) * (initialRun.stepDurationsMs[stepIndex] ?? 1500);
-  if (!steps[stepIndex].startedAt) steps[stepIndex].startedAt = new Date().toISOString();
+function patchProgress(
+  dispatchRef: Ref<Dispatch<Action>>,
+  run: Run,
+  clock: StepClock,
+  progress: number,
+): void {
+  clock.steps[clock.stepIndex] = { ...clock.steps[clock.stepIndex], status: 'in-progress', progress };
+  const total = clock.steps.length;
+  const overall = Math.min(99, Math.round(((clock.stepIndex * 100 + progress) / (total * 100)) * 100));
+  dispatchRef.current({
+    type: 'run/patch',
+    siteId: run.siteId,
+    runId: run.id,
+    patch: { steps: [...clock.steps], overallProgress: overall },
+  });
+}
+
+function completeCurrentStep(clock: StepClock, iso: string): void {
+  clock.steps[clock.stepIndex] = { ...clock.steps[clock.stepIndex], status: 'completed', progress: 100, completedAt: iso };
+  clock.stepIndex++;
+  if (clock.stepIndex < clock.steps.length) {
+    clock.steps[clock.stepIndex] = { ...clock.steps[clock.stepIndex], status: 'in-progress', startedAt: iso };
+    clock.stepStartedStamp = Date.now();
+  }
+}
+
+function finishRun(
+  dispatchRef: Ref<Dispatch<Action>>,
+  notify: Notify,
+  run: Run,
+  site: Site | undefined,
+  clock: StepClock,
+  insight: Insight | null,
+): void {
+  const iso = new Date().toISOString();
+  dispatchRef.current({
+    type: 'run/patch',
+    siteId: run.siteId,
+    runId: run.id,
+    patch: { steps: [...clock.steps], status: 'completed', overallProgress: 100, completedAt: iso, insight },
+  });
+  if (site && notify.current) {
+    notify.current({ siteName: site.name, siteId: site.id, status: 'completed', score: insight?.score });
+  }
+}
+
+function failRun(
+  dispatchRef: Ref<Dispatch<Action>>,
+  notify: Notify,
+  run: Run,
+  site: Site | undefined,
+  clock: StepClock,
+  error: string,
+): void {
+  const iso = new Date().toISOString();
+  dispatchRef.current({
+    type: 'run/patch',
+    siteId: run.siteId,
+    runId: run.id,
+    patch: { steps: [...clock.steps], status: 'failed', completedAt: iso, error },
+  });
+  if (site && notify.current) {
+    notify.current({ siteName: site.name, siteId: site.id, status: 'failed', error });
+  }
+}
+
+// ── Demo driver: pure timers ────────────────────────────────────────────────
+
+function startDemoDriver(run: Run, stateRef: Ref<AppState>, dispatchRef: Ref<Dispatch<Action>>, notify: Notify): () => void {
+  const clock = initClock(run);
+  if (clock.stepIndex >= clock.steps.length) return () => undefined;
+  if (!clock.steps[clock.stepIndex].startedAt) clock.steps[clock.stepIndex].startedAt = new Date().toISOString();
 
   const interval = window.setInterval(() => {
-    const now = Date.now();
-    const nowIso = new Date(now).toISOString();
-    const duration = Math.max(300, initialRun.stepDurationsMs[stepIndex] ?? 1500);
-    const progress = Math.min(100, Math.round(((now - stepStartedStamp) / duration) * 100));
-
-    steps[stepIndex] = { ...steps[stepIndex], status: 'in-progress', progress };
-
-    // Patch steps + overall progress into the store.
-    const overall = Math.min(99, Math.round(((stepIndex * 100 + progress) / (total * 100)) * 100));
-    dispatchRef.current({
-      type: 'run/patch',
-      siteId: initialRun.siteId,
-      runId: initialRun.id,
-      patch: { steps: [...steps], overallProgress: overall },
-    });
-
+    const nowIso = new Date().toISOString();
+    const duration = Math.max(300, run.stepDurationsMs[clock.stepIndex] ?? 1500);
+    const progress = Math.min(100, Math.round(((Date.now() - clock.stepStartedStamp) / duration) * 100));
+    patchProgress(dispatchRef, run, clock, progress);
     if (progress < 100) return;
 
-    // Step finished → stamp it and advance.
-    steps[stepIndex] = { ...steps[stepIndex], status: 'completed', progress: 100, completedAt: nowIso };
-    stepIndex++;
+    completeCurrentStep(clock, nowIso);
+    if (clock.stepIndex < clock.steps.length) return;
 
-    if (stepIndex < total) {
-      steps[stepIndex] = { ...steps[stepIndex], status: 'in-progress', startedAt: nowIso };
-      stepStartedStamp = now;
-      return;
-    }
-
-    // ── Run complete: generate the insight and close out ────────────────
-    // (The engine hook notices the status flip on the next state change and
-    // disposes this driver from its map — no self-removal needed.)
     window.clearInterval(interval);
-    const site: Site | undefined = stateRef.current.sites.find((s) => s.id === initialRun.siteId);
-    const insight = site ? generateInsight(site, { ...initialRun, steps }) : null;
-    dispatchRef.current({
-      type: 'run/patch',
-      siteId: initialRun.siteId,
-      runId: initialRun.id,
-      patch: {
-        steps: [...steps],
-        status: 'completed',
-        overallProgress: 100,
-        completedAt: nowIso,
-        insight,
-      },
-    });
-    if (site && onCompleteRef.current) {
-      onCompleteRef.current({ siteName: site.name, siteId: site.id, score: insight?.score });
-    }
+    const site = stateRef.current.sites.find((s) => s.id === run.siteId);
+    const insight = site ? generateInsight(site, { ...run, steps: clock.steps }) : null;
+    finishRun(dispatchRef, notify, run, site, clock, insight);
   }, TICK_MS);
 
   return () => window.clearInterval(interval);
+}
+
+// ── Live driver: real fetch + real LLM, with progress gating ───────────────
+
+/**
+ * The scan step reflects the actual website fetch; each subsequent step
+ * animates toward 97% but only completes once the real LLM answer has
+ * arrived — so the UI is lively AND honest about what it's waiting for.
+ */
+function startLiveDriver(
+  run: Run,
+  siteSnapshot: Site,
+  stateRef: Ref<AppState>,
+  dispatchRef: Ref<Dispatch<Action>>,
+  notify: Notify,
+): () => void {
+  const clock = initClock(run);
+  if (clock.stepIndex >= clock.steps.length) return () => undefined;
+  if (!clock.steps[clock.stepIndex].startedAt) clock.steps[clock.stepIndex].startedAt = new Date().toISOString();
+
+  let cancelled = false;
+  // Expected pacing per step: scan ~9s (fetch), each analysis step ~5s (LLM).
+  const expectedMs = (index: number) => (index === 0 ? 9000 : 5000);
+  const CAP = 97; // a step may not pass this until its real work is done
+
+  let llmPromise: Promise<Insight> | null = null;
+  let llmDone = false;
+  let llmError: unknown = null;
+
+  const patchStepProgress = (p: number) => {
+    if (p > 0) patchProgress(dispatchRef, run, clock, p);
+  };
+
+  const wait = async (ms: number) => {
+    const until = Date.now() + ms;
+    while (!cancelled && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, Math.min(TICK_MS, until - Date.now() + 5)));
+    }
+  };
+
+  const animateStep = async (index: number, capAt: number, isDone: () => boolean): Promise<void> => {
+    // Progress animates toward `capAt`; then holds until isDone() is true.
+    while (!cancelled) {
+      const elapsed = Date.now() - clock.stepStartedStamp;
+      if (isDone() && elapsed >= 600) return; // real work done + a beat of animation
+      const raw = Math.round((elapsed / expectedMs(index)) * 100);
+      const p = isDone() ? Math.min(100, raw) : Math.min(capAt, raw);
+      patchStepProgress(p);
+      if (p >= capAt && !isDone()) {
+        await wait(250); // hold at the cap, waiting on the network
+      } else {
+        await wait(TICK_MS);
+      }
+    }
+  };
+
+  void (async () => {
+    try {
+      // ── Step 0 · Website Scan = the real fetch ─────────────────────────
+      let fetchDone = false;
+      const contentPromise = fetchSiteOnly(siteSnapshot).then(
+        (c) => {
+          fetchDone = true;
+          return c;
+        },
+        (err) => {
+          fetchDone = true;
+          llmError = err;
+          throw err;
+        },
+      );
+      clock.steps[0] = { ...clock.steps[0], status: 'in-progress', startedAt: clock.steps[0].startedAt ?? new Date().toISOString() };
+      await animateStep(0, CAP, () => fetchDone);
+      const content = await contentPromise; // throws if the fetch failed
+      completeCurrentStep(clock, new Date().toISOString());
+
+      // ── Steps 1..n · one LLM call, animated as the requested functions ──
+      let llmStarted = false;
+      while (clock.stepIndex < clock.steps.length && !cancelled) {
+        if (!llmStarted) {
+          llmStarted = true;
+          llmPromise = analyzeSite(siteSnapshot, content, stateRef.current.settings).then(
+            (insight) => {
+              llmDone = true;
+              return insight;
+            },
+            (err) => {
+              llmDone = true;
+              llmError = err;
+              throw err;
+            },
+          );
+        }
+        await animateStep(clock.stepIndex, CAP, () => llmDone);
+        if (llmError) throw llmError;
+        completeCurrentStep(clock, new Date().toISOString());
+      }
+      if (cancelled) return;
+
+      const insight = llmPromise ? await llmPromise : null;
+      const site = stateRef.current.sites.find((s) => s.id === run.siteId);
+      finishRun(dispatchRef, notify, run, site, clock, insight);
+    } catch (err) {
+      if (cancelled) return;
+      const site = stateRef.current.sites.find((s) => s.id === run.siteId);
+      failRun(dispatchRef, notify, run, site, clock, err instanceof Error ? err.message : String(err));
+    }
+  })();
+
+  return () => {
+    cancelled = true;
+  };
 }

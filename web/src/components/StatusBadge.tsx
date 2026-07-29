@@ -9,6 +9,7 @@ const COPY: Record<Status | 'idle', { label: string; className: string; icon: st
   queued: { label: 'Queued', className: 'badge badge-queued', icon: '◷' },
   'in-progress': { label: 'In Progress', className: 'badge badge-progress', icon: '' },
   completed: { label: 'Completed', className: 'badge badge-completed', icon: '✓' },
+  failed: { label: 'Failed', className: 'badge badge-failed', icon: '✕' },
   idle: { label: 'Not run yet', className: 'badge badge-idle', icon: '○' },
 };
 
